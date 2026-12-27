@@ -1606,7 +1606,7 @@ function processRepairQueue(activePeasants, keeps) {
 }
 // Helpers
 function getHorseStats(faction) {
-    if (window.__currentHorseStats && window.__currentHorseStats[faction] !== undefined && window.__currentHorseStats[faction].frame === gameFrameCount) {
+    if (!window.__executingPvpCommand && window.__currentHorseStats && window.__currentHorseStats[faction] !== undefined && window.__currentHorseStats[faction].frame === gameFrameCount) {
         return window.__currentHorseStats[faction].stats;
     }
     const stables = (window.__gameStateCache ? window.__gameStateCache.stables.filter(s => s.faction === faction) : entities.filter(e => e.type === "stables" && e.faction === faction && !e.isDead));
@@ -2281,26 +2281,50 @@ function processNextCommand(unit) {
     }
     return false;
 }
+function _quantizePvpCoord(v) {
+    return Number.isFinite(v) ? Math.round(v * 1000) / 1000 : 0;
+}
+function _quantizePvpVec3(pos) {
+    if (!pos || typeof pos.x !== "number") return null;
+    const out = { x: _quantizePvpCoord(pos.x), z: _quantizePvpCoord(pos.z) };
+    if (typeof pos.y === "number" && Number.isFinite(pos.y)) {
+        out.y = _quantizePvpCoord(pos.y);
+    }
+    return out;
+}
 function enqueueOrExecute(unit, e, cmd) {
     if (window.isPvpCommandMode && window.isPvpCommandMode()) {
         if (unit && unit.faction === localFaction) {
-            window.PvpCommands.queue({
+            const pvpOrder = {
                 type: "unit_order",
                 unitId: unit.id,
-                shift: !!(e && e.shiftKey),
-                state: cmd.state,
-                targetPos: cmd.targetPosition ? { x: cmd.targetPosition.x, y: cmd.targetPosition.y, z: cmd.targetPosition.z } : null,
-                targetEntityId: cmd.targetEntity ? cmd.targetEntity.id : null,
-                helpTargetId: (cmd.helpTarget && cmd.helpTarget.id !== undefined) ? cmd.helpTarget.id : null,
-                helpTargetPos: (cmd.helpTarget && cmd.helpTarget.x !== undefined && cmd.helpTarget.id === undefined)
-                    ? { x: cmd.helpTarget.x, y: cmd.helpTarget.y, z: cmd.helpTarget.z }
-                    : null,
-                workerBuildingId: cmd.workerBuilding ? cmd.workerBuilding.id : null,
-                payloadResource: cmd.payloadResource || null,
-                intendedFetchAmount: cmd.intendedFetchAmount || 0,
-                fightMoveDest: cmd.fightMoveDestination ? { x: cmd.fightMoveDestination.x, y: cmd.fightMoveDestination.y, z: cmd.fightMoveDestination.z } : null,
-                timeStationary: cmd.timeStationary !== undefined ? cmd.timeStationary : null
-            });
+                state: cmd.state
+            };
+            if (e && e.shiftKey) pvpOrder.shift = true;
+            const tPos = _quantizePvpVec3(cmd.targetPosition);
+            if (tPos) pvpOrder.targetPos = tPos;
+            if (cmd.targetEntity && cmd.targetEntity.id !== undefined && cmd.targetEntity.id !== null) {
+                pvpOrder.targetEntityId = cmd.targetEntity.id;
+            }
+            if (cmd.helpTarget) {
+                if (cmd.helpTarget.id !== undefined && cmd.helpTarget.id !== null) {
+                    pvpOrder.helpTargetId = cmd.helpTarget.id;
+                } else if (typeof cmd.helpTarget.x === "number") {
+                    const hPos = _quantizePvpVec3(cmd.helpTarget);
+                    if (hPos) pvpOrder.helpTargetPos = hPos;
+                }
+            }
+            if (cmd.workerBuilding && cmd.workerBuilding.id !== undefined && cmd.workerBuilding.id !== null) {
+                pvpOrder.workerBuildingId = cmd.workerBuilding.id;
+            }
+            if (cmd.payloadResource) pvpOrder.payloadResource = cmd.payloadResource;
+            if (cmd.intendedFetchAmount) pvpOrder.intendedFetchAmount = cmd.intendedFetchAmount;
+            const fmDest = _quantizePvpVec3(cmd.fightMoveDestination);
+            if (fmDest) pvpOrder.fightMoveDest = fmDest;
+            if (cmd.timeStationary !== undefined && cmd.timeStationary !== null) {
+                pvpOrder.timeStationary = cmd.timeStationary;
+            }
+            window.PvpCommands.queue(pvpOrder);
         }
         return;
     }

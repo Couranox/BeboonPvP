@@ -37,7 +37,7 @@ const PVP_PRESETS = {
     }
 };
 
-const PVP_BUILD_ID = "ksvp-perf-2026-12-v3";
+const PVP_BUILD_ID = "ksvp-perf-2026-12-v4";
 
 function computeTerrainChecksum() {
     if (typeof TERRAIN_HEIGHT_MAP === "undefined" || !TERRAIN_HEIGHT_MAP) return 0;
@@ -55,16 +55,24 @@ function computeTerrainChecksum() {
 const PvpLockstep = (function() {
     const TURN_TICKS = 3;          // 3 ticks @ 60 Hz = 50ms per network turn
     const BASE_INPUT_DELAY_TURNS = 2;
+    const SENT_TURN_HISTORY = 240; // 12s of sent turns retained for automatic NACK resend
+    const TURN_REQ_INITIAL_MS = 450;
+    const TURN_REQ_REPEAT_MS = 800;
     let inputDelayTurns = BASE_INPUT_DELAY_TURNS;   // Adaptive 2..6 turns (100ms..300ms pipeline)
 
     let active = false;
     let localOutbox = [];
     let turnBuffer = Object.create(null); // turn -> { red: [...] | null, blue: [...] | null }
+    let sentTurns = Object.create(null);  // turn -> outgoing turn packet
+    let lastSentTurn = -1;
     let localHashes = Object.create(null);
     let remoteHashes = Object.create(null);
+    let verifiedHashTurns = Object.create(null);
     let lastCompletedTurn = -1;
     let lastCompletedHash = 0;
     let waitingSinceMs = 0;
+    let lastTurnReqMs = 0;
+    let lastPeerReqReplyMs = 0;
     let desyncDetected = false;
     let scheduledDelayCfg = null;
     let lastDelayChangeTurn = -100;
@@ -83,11 +91,16 @@ const PvpLockstep = (function() {
         lastDelayChangeTurn = -100;
         localOutbox = [];
         turnBuffer = Object.create(null);
+        sentTurns = Object.create(null);
+        lastSentTurn = -1;
         localHashes = Object.create(null);
         remoteHashes = Object.create(null);
+        verifiedHashTurns = Object.create(null);
         lastCompletedTurn = -1;
         lastCompletedHash = 0;
         waitingSinceMs = 0;
+        lastTurnReqMs = 0;
+        lastPeerReqReplyMs = 0;
         desyncDetected = false;
 
         // Pre-seed pipeline turns 0 .. BASE_INPUT_DELAY_TURNS - 1 with empty turns on both peers
@@ -103,9 +116,14 @@ const PvpLockstep = (function() {
         scheduledDelayCfg = null;
         localOutbox = [];
         turnBuffer = Object.create(null);
+        sentTurns = Object.create(null);
+        lastSentTurn = -1;
         localHashes = Object.create(null);
         remoteHashes = Object.create(null);
+        verifiedHashTurns = Object.create(null);
         waitingSinceMs = 0;
+        lastTurnReqMs = 0;
+        lastPeerReqReplyMs = 0;
         desyncDetected = false;
         updateHudBadge();
     }
@@ -125,20 +143,58 @@ const PvpLockstep = (function() {
 
     function receiveRemoteTurn(packet) {
         if (!active || !packet || typeof packet.turn !== "number") return;
+        const curTurn = Math.floor(simTick / TURN_TICKS);
         const remoteFac = localFaction === "red" ? "blue" : "red";
         if (packet.delayCfg && typeof packet.delayCfg.applyTurn === "number" && typeof packet.delayCfg.delayTurns === "number") {
-            scheduledDelayCfg = {
-                applyTurn: packet.delayCfg.applyTurn | 0,
-                delayTurns: Math.max(2, Math.min(6, packet.delayCfg.delayTurns | 0))
-            };
+            const applyT = packet.delayCfg.applyTurn | 0;
+            if (applyT > curTurn) {
+                scheduledDelayCfg = {
+                    applyTurn: applyT,
+                    delayTurns: Math.max(2, Math.min(6, packet.delayCfg.delayTurns | 0))
+                };
+            }
         }
-        const slot = ensureTurnSlot(packet.turn);
-        if (!slot[remoteFac]) {
-            slot[remoteFac] = Array.isArray(packet.cmds) ? packet.cmds : [];
+        if (packet.turn >= curTurn) {
+            const slot = ensureTurnSlot(packet.turn);
+            if (!slot[remoteFac]) {
+                slot[remoteFac] = Array.isArray(packet.cmds) ? packet.cmds : [];
+            }
         }
-        if (typeof packet.hashTurn === "number" && packet.hashTurn >= 0 && typeof packet.hash === "number") {
+        if (
+            typeof packet.hashTurn === "number" &&
+            packet.hashTurn >= 0 &&
+            packet.hashTurn >= curTurn - SENT_TURN_HISTORY &&
+            !verifiedHashTurns[packet.hashTurn] &&
+            typeof packet.hash === "number"
+        ) {
             remoteHashes[packet.hashTurn] = packet.hash >>> 0;
             verifyTurnHash(packet.hashTurn);
+        }
+    }
+
+    function handleTurnRequest(reqTurn) {
+        if (!active || typeof reqTurn !== "number" || !window.PvpNetwork || !window.PvpNetwork.isConnected()) return;
+        const startT = reqTurn | 0;
+        if (startT < 0) return;
+        let resent = 0;
+        const maxT = Math.min(lastSentTurn, startT + 7);
+        for (let t = startT; t <= maxT; t++) {
+            const pkt = sentTurns[t];
+            if (pkt) {
+                window.PvpNetwork.sendPacket(pkt);
+                resent++;
+            }
+        }
+        // If peer awaits a future turn we cannot produce yet because we are waiting on them at curTurn, request curTurn immediately
+        const curTurn = Math.floor(simTick / TURN_TICKS);
+        const curSlot = turnBuffer[curTurn];
+        const remoteFac = localFaction === "red" ? "blue" : "red";
+        if (resent === 0 && startT > lastSentTurn && (!curSlot || !Array.isArray(curSlot[remoteFac]))) {
+            const now = performance.now();
+            if (now - lastPeerReqReplyMs >= 250) {
+                lastPeerReqReplyMs = now;
+                window.PvpNetwork.sendPacket({ kind: "turn_req", turn: curTurn });
+            }
         }
     }
 
@@ -155,6 +211,7 @@ const PvpLockstep = (function() {
             }
             updateHudBadge();
         } else {
+            verifiedHashTurns[turn] = true;
             delete localHashes[turn];
             delete remoteHashes[turn];
         }
@@ -196,14 +253,27 @@ const PvpLockstep = (function() {
 
         const ready = Array.isArray(slot.red) && Array.isArray(slot.blue);
         if (!ready) {
-            if (waitingSinceMs === 0) waitingSinceMs = performance.now();
-            if (performance.now() - waitingSinceMs > 200) {
+            const now = performance.now();
+            if (waitingSinceMs === 0) {
+                waitingSinceMs = now;
+                lastTurnReqMs = 0;
+            }
+            const waitedMs = now - waitingSinceMs;
+            if (waitedMs > 200) {
                 updateHudBadge(true);
+            }
+            const remoteFac = localFaction === "red" ? "blue" : "red";
+            if (!Array.isArray(slot[remoteFac]) && waitedMs >= TURN_REQ_INITIAL_MS && (lastTurnReqMs === 0 || (now - lastTurnReqMs) >= TURN_REQ_REPEAT_MS)) {
+                if (window.PvpNetwork && window.PvpNetwork.isConnected()) {
+                    lastTurnReqMs = now;
+                    window.PvpNetwork.sendPacket({ kind: "turn_req", turn: turn });
+                }
             }
             return false;
         }
         if (waitingSinceMs !== 0) {
             waitingSinceMs = 0;
+            lastTurnReqMs = 0;
             updateHudBadge(false);
         }
         return true;
@@ -233,6 +303,9 @@ const PvpLockstep = (function() {
     function onBeforeSimTick(currentSimTick) {
         if (!active || currentSimTick % TURN_TICKS !== 0) return;
         const turn = Math.floor(currentSimTick / TURN_TICKS);
+        if (scheduledDelayCfg && turn > scheduledDelayCfg.applyTurn) {
+            scheduledDelayCfg = null;
+        }
         if (scheduledDelayCfg && turn === scheduledDelayCfg.applyTurn) {
             const oldDelay = inputDelayTurns;
             const newDelay = scheduledDelayCfg.delayTurns;
@@ -243,6 +316,10 @@ const PvpLockstep = (function() {
                         const fSlot = ensureTurnSlot(fillT);
                         if (!fSlot.red) fSlot.red = [];
                         if (!fSlot.blue) fSlot.blue = [];
+                        if (!sentTurns[fillT]) {
+                            sentTurns[fillT] = { kind: "turn", turn: fillT, cmds: [], hashTurn: -1, hash: 0, delayCfg: null };
+                            if (fillT > lastSentTurn) lastSentTurn = fillT;
+                        }
                     }
                 }
                 inputDelayTurns = newDelay;
@@ -271,15 +348,19 @@ const PvpLockstep = (function() {
                 }
             }
 
+            const turnPacket = {
+                kind: "turn",
+                turn: targetTurn,
+                cmds: outgoingCmds,
+                hashTurn: sentHashTurn,
+                hash: sentHash,
+                delayCfg: delayCfgOut
+            };
+            sentTurns[targetTurn] = turnPacket;
+            if (targetTurn > lastSentTurn) lastSentTurn = targetTurn;
+
             if (window.PvpNetwork) {
-                window.PvpNetwork.sendPacket({
-                    kind: "turn",
-                    turn: targetTurn,
-                    cmds: outgoingCmds,
-                    hashTurn: sentHashTurn,
-                    hash: sentHash,
-                    delayCfg: delayCfgOut
-                });
+                window.PvpNetwork.sendPacket(turnPacket);
             }
         }
 
@@ -289,16 +370,31 @@ const PvpLockstep = (function() {
         const blueCmds = slot.blue || [];
         for (let i = 0; i < redCmds.length; i++) {
             const c = Object.assign({}, redCmds[i], { faction: "red" });
-            window.PvpCommands.execute(c);
+            try {
+                window.PvpCommands.execute(c);
+            } catch (err) {
+                console.error("[PvP Lockstep] Red command error at turn " + turn + ":", err);
+            }
         }
         for (let i = 0; i < blueCmds.length; i++) {
             const c = Object.assign({}, blueCmds[i], { faction: "blue" });
-            window.PvpCommands.execute(c);
+            try {
+                window.PvpCommands.execute(c);
+            } catch (err) {
+                console.error("[PvP Lockstep] Blue command error at turn " + turn + ":", err);
+            }
         }
 
-        // Cleanup old turn slots
+        // Cleanup old turn slots and history buffers
         if (turn >= 4) {
             delete turnBuffer[turn - 4];
+        }
+        if (turn >= SENT_TURN_HISTORY) {
+            const oldT = turn - SENT_TURN_HISTORY;
+            delete sentTurns[oldT];
+            delete localHashes[oldT];
+            delete remoteHashes[oldT];
+            delete verifiedHashTurns[oldT];
         }
     }
 
@@ -320,6 +416,9 @@ const PvpLockstep = (function() {
         if (!active || gameDifficulty !== "pvp") {
             badge.style.display = "none";
             return;
+        }
+        if (isWaiting === undefined) {
+            isWaiting = (waitingSinceMs !== 0 && (performance.now() - waitingSinceMs) > 200);
         }
         badge.style.display = "inline-flex";
         const roleLabel = localFaction === "blue" ? "BLUE" : "RED";
@@ -391,6 +490,7 @@ const PvpLockstep = (function() {
         isActive: isActive,
         queueLocalCommand: queueLocalCommand,
         receiveRemoteTurn: receiveRemoteTurn,
+        handleTurnRequest: handleTurnRequest,
         canStepTick: canStepTick,
         getMaxCatchupTicks: getMaxCatchupTicks,
         onBeforeSimTick: onBeforeSimTick,
@@ -434,6 +534,13 @@ const PvpNetwork = (function() {
     let manualPc = null;
     let manualDc = null;
 
+    // Transport-level JSON chunking (<= 6 KB slices so even quote-escaped PeerJS JSON stays well under 16 KiB WebRTC SCTP limits)
+    const CHUNK_MAX_CHARS = 6000;
+    const MAX_CHUNK_PARTS = 256;
+    const CHUNK_TTL_MS = 30000;
+    let nextChunkId = 1;
+    let incomingChunks = Object.create(null);
+
     let currentPresetKey = "standard";
 
     function generateRoomCode() {
@@ -475,6 +582,7 @@ const PvpNetwork = (function() {
         connected = false;
         transportType = null;
         pingMs = null;
+        incomingChunks = Object.create(null);
         if (pingInterval) {
             clearInterval(pingInterval);
             pingInterval = null;
@@ -520,18 +628,95 @@ const PvpNetwork = (function() {
         }
     }
 
-    function sendPacket(obj) {
-        if (!connected || !obj) return;
+    function _sendRawWireFrame(frameObj, preSerializedJson) {
+        if (!connected || !frameObj) return false;
         try {
             if (transportType === "peerjs" && peerConn && peerConn.open) {
-                peerConn.send(obj);
+                peerConn.send(frameObj);
+                return true;
             } else if (transportType === "manual-webrtc" && manualDc && manualDc.readyState === "open") {
-                manualDc.send(JSON.stringify(obj));
+                manualDc.send(preSerializedJson !== undefined ? preSerializedJson : JSON.stringify(frameObj));
+                return true;
             } else if (transportType === "broadcast" && bcChannel) {
-                bcChannel.postMessage({ sender: bcPeerId, payload: obj });
+                bcChannel.postMessage({ sender: bcPeerId, payload: frameObj });
+                return true;
             }
         } catch (err) {
-            console.warn("[PvP] sendPacket error:", err);
+            console.warn("[PvP] _sendRawWireFrame error:", err);
+        }
+        return false;
+    }
+
+    function sendPacket(obj) {
+        if (!connected || !obj) return false;
+        if (transportType === "broadcast") {
+            return _sendRawWireFrame(obj);
+        }
+        let raw;
+        try {
+            raw = JSON.stringify(obj);
+        } catch (err) {
+            console.warn("[PvP] Packet serialization error:", err);
+            return false;
+        }
+        if (raw.length <= CHUNK_MAX_CHARS) {
+            return _sendRawWireFrame(obj, raw);
+        }
+        const total = Math.ceil(raw.length / CHUNK_MAX_CHARS);
+        if (total > MAX_CHUNK_PARTS) {
+            console.warn("[PvP] Packet exceeds max chunk parts (" + total + ").");
+            return false;
+        }
+        const msgId = nextChunkId++;
+        if (nextChunkId > 1000000000) nextChunkId = 1;
+        for (let idx = 0; idx < total; idx++) {
+            const slice = raw.slice(idx * CHUNK_MAX_CHARS, (idx + 1) * CHUNK_MAX_CHARS);
+            if (!_sendRawWireFrame({ kind: "chunk", id: msgId, idx: idx, total: total, data: slice })) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    function _handleIncomingChunk(msg) {
+        const id = msg.id;
+        const idx = msg.idx | 0;
+        const total = msg.total | 0;
+        if (id === undefined || id === null || total <= 1 || total > MAX_CHUNK_PARTS || idx < 0 || idx >= total || typeof msg.data !== "string") {
+            return;
+        }
+        const now = performance.now();
+        for (const k in incomingChunks) {
+            if (now - incomingChunks[k].ts > CHUNK_TTL_MS) {
+                delete incomingChunks[k];
+            }
+        }
+        let entry = incomingChunks[id];
+        if (!entry) {
+            entry = { total: total, count: 0, parts: new Array(total), ts: now };
+            incomingChunks[id] = entry;
+        } else if (entry.total !== total) {
+            delete incomingChunks[id];
+            return;
+        }
+        if (entry.parts[idx] === undefined) {
+            entry.parts[idx] = msg.data;
+            entry.count++;
+            entry.ts = now;
+        }
+        if (entry.count === entry.total) {
+            const fullJson = entry.parts.join("");
+            delete incomingChunks[id];
+            let parsed = null;
+            try {
+                parsed = JSON.parse(fullJson);
+            } catch (err) {
+                console.warn("[PvP] Reassembled chunk JSON parse error:", err);
+                return;
+            }
+            if (parsed && parsed.kind !== "chunk") {
+                handleIncomingPacket(parsed);
+            }
         }
     }
 
@@ -539,6 +724,7 @@ const PvpNetwork = (function() {
         if (connected) return;
         connected = true;
         transportType = viaType;
+        incomingChunks = Object.create(null);
 
         // Close unused secondary listeners cleanly
         if (viaType !== "broadcast" && bcChannel) {
@@ -597,6 +783,9 @@ const PvpNetwork = (function() {
     function handleIncomingPacket(msg) {
         if (!msg || typeof msg !== "object") return;
         switch (msg.kind) {
+            case "chunk":
+                _handleIncomingChunk(msg);
+                break;
             case "ping":
                 sendPacket({ kind: "pong", ts: msg.ts });
                 break;
@@ -605,7 +794,7 @@ const PvpNetwork = (function() {
                     pingMs = Math.max(1, Math.round(performance.now() - msg.ts));
                     const pingSpan = document.getElementById("pvp-lobby-ping");
                     if (pingSpan) pingSpan.innerText = "Ping: " + pingMs + " ms";
-                    PvpLockstep.updateHudBadge(false);
+                    PvpLockstep.updateHudBadge();
                 }
                 break;
             case "hello": {
@@ -636,6 +825,9 @@ const PvpNetwork = (function() {
                 break;
             case "turn":
                 PvpLockstep.receiveRemoteTurn(msg);
+                break;
+            case "turn_req":
+                PvpLockstep.handleTurnRequest(msg.turn);
                 break;
             case "pause":
                 if (isGameStarted && gameDifficulty === "pvp") {
@@ -862,7 +1054,8 @@ const PvpNetwork = (function() {
         conn.on("close", function() {
             onTransportDisconnected("Opponent disconnected.");
         });
-        conn.on("error", function() {
+        conn.on("error", function(err) {
+            console.warn("[PvP] Peer connection error:", err);
             if (!connected) {
                 setLobbyStatus("Direct P2P connection failed (firewall/NAT). Try another network.", "error");
             }
@@ -916,7 +1109,12 @@ const PvpNetwork = (function() {
         dc.onmessage = function(ev) {
             try {
                 handleIncomingPacket(JSON.parse(ev.data));
-            } catch (_) {}
+            } catch (err) {
+                console.warn("[PvP] Manual DataChannel parse error:", err);
+            }
+        };
+        dc.onerror = function(err) {
+            console.warn("[PvP] Manual DataChannel error:", err);
         };
         dc.onclose = function() {
             onTransportDisconnected("Opponent disconnected.");
@@ -1034,6 +1232,7 @@ const PvpNetwork = (function() {
         isGameOver = false;
         gameWinner = null;
         nextEntityId = 1;
+        currentCommandIndex = 0;
         zoomFactor = 1.0;
         isFightMoveQueued = false;
         window.isPaused = false;

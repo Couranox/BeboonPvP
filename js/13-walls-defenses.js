@@ -508,11 +508,16 @@ function commitWallDraw(startPt, endPt, opts, faction) {
     if (!drawMode) return;
 
     if (!opts && window.isPvpCommandMode && window.isPvpCommandMode()) {
+        const q = v => Number.isFinite(v) ? Math.round(v * 1000) / 1000 : 0;
+        const netOpts = Object.assign({}, resolvedOpts);
+        if (Array.isArray(resolvedOpts.freehandPath) && resolvedOpts.freehandPath.length > 0) {
+            netOpts.freehandPath = resolvedOpts.freehandPath.map(p => ({ x: q(p.x), z: q(p.z) }));
+        }
         window.PvpCommands.queue({
             type: "wall_draw",
-            startPt: { x: startPt.x, z: startPt.z },
-            endPt: { x: endPt.x, z: endPt.z },
-            opts: resolvedOpts
+            startPt: { x: q(startPt.x), z: q(startPt.z) },
+            endPt: { x: q(endPt.x), z: q(endPt.z) },
+            opts: netOpts
         });
         return;
     }

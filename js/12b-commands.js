@@ -25,10 +25,17 @@ const PvpCommands = (function() {
             queue(batch[0]);
             return;
         }
+        const compactOrders = new Array(batch.length);
+        for (let i = 0; i < batch.length; i++) {
+            const item = Object.assign({}, batch[i]);
+            delete item.type;
+            delete item.faction;
+            compactOrders[i] = item;
+        }
         queue({
             type: "unit_orders",
             faction: localFaction,
-            orders: batch
+            orders: compactOrders
         });
     }
 
@@ -79,7 +86,7 @@ const PvpCommands = (function() {
         }
 
         if (cmd.state === "repairing" && workerBldg && canStructureBeRepaired(workerBldg, ownerFac)) {
-            markStructureForRepair(workerBldg);
+            markStructureForRepair(workerBldg, ownerFac);
         }
 
         const builtCmd = {
@@ -191,7 +198,7 @@ const PvpCommands = (function() {
             if (!ent) continue;
             ent = getParentTowerIfTile(ent);
             if (canStructureBeRepaired(ent, ownerFac)) {
-                markStructureForRepair(ent);
+                markStructureForRepair(ent, ownerFac);
                 marked++;
             }
         }

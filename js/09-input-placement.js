@@ -918,17 +918,23 @@ function onMouseDown(e) {
                     const milBldgs = selectedEntities.filter(b => b.faction === localFaction && ["barracks", "mercenary_post", "siegeshop"].includes(b.type));
                     
                     if (mobileUnits.length > 0) {
-                        mobileUnits.forEach(unit => {
-                            if (unit === hitEnt) return;
-                            let cmd = {
-                                state: "help",
-                                helpTarget: hitEnt,
-                                targetPosition: null,
-                                targetEntity: null,
-                                fightMoveDestination: null
-                            };
-                            enqueueOrExecute(unit, e, cmd);
-                        });
+                        const usePvpBatch = !!(window.PvpCommands && window.PvpCommands.beginOrderBatch && window.isPvpCommandMode && window.isPvpCommandMode());
+                        if (usePvpBatch) window.PvpCommands.beginOrderBatch();
+                        try {
+                            mobileUnits.forEach(unit => {
+                                if (unit === hitEnt) return;
+                                let cmd = {
+                                    state: "help",
+                                    helpTarget: hitEnt,
+                                    targetPosition: null,
+                                    targetEntity: null,
+                                    fightMoveDestination: null
+                                };
+                                enqueueOrExecute(unit, e, cmd);
+                            });
+                        } finally {
+                            if (usePvpBatch) window.PvpCommands.flushOrderBatch();
+                        }
                         showStatusLog("Helping " + hitEnt.type);
                     }
                     if (milBldgs.length > 0) {

@@ -401,6 +401,7 @@ function resetPerformanceCaches() {
     window.__regionGridVersion = 0;
     window.minimapTerrainDirty = true;
     window.minimapBgDirty = true;
+    window.__currentHorseStats = null;
     if (window.__activeSiegeTowers) window.__activeSiegeTowers.length = 0;
     if (typeof activeSiegeTowerCells !== "undefined") activeSiegeTowerCells.clear();
     if (typeof window.releaseAllPooledProjectiles === "function") window.releaseAllPooledProjectiles();
@@ -814,10 +815,10 @@ function canStructureBeRepaired(ent, faction) {
     return (ent.health < maxHp);
 }
 
-function markStructureForRepair(ent) {
+function markStructureForRepair(ent, faction) {
     if (!ent || ent.state === "dead" || ent.isPlanned) return;
     ent = getParentTowerIfTile(ent);
-    if (!canStructureBeRepaired(ent)) return;
+    if (!canStructureBeRepaired(ent, faction || ent.faction)) return;
     ent.isMarkedForRepair = true;
     if (window.__gameStateCache && window.__gameStateCache.markedForRepair && (ent.faction === "red" || ent.faction === "blue")) {
         const arr = window.__gameStateCache.markedForRepair[ent.faction];
