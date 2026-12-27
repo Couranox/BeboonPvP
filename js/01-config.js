@@ -330,35 +330,7 @@ const projectiles = [];
 const particleEffects = [];
 window.uiNeedsUpdate = false;
 function getItemEmoji(item) {
-    const map = {
-        "gold": "\u{1FA99}",
-        "food": "\u{1F33E}",
-        "premium_food": "\u{1F956}",
-        "wood": "\u{1FAB5}",
-        "stone": "\u{1FAA8}",
-        "iron": "\u{26D3}\u{FE0F}",
-        "brew": "\u{1F37A}",
-        "furniture": "\u{1FA91}",
-        "gem": "\u{1F48E}",
-        "fine_wares": "\u{1F374}",
-        "Fine Wares": "\u{1F374}",
-        "cloth": "\u{1F455}",
-        "leather": "\u{1F462}",
-        "chain": "\u{26D3}\u{FE0F}",
-        "plate": "\u{1F6E1}\u{FE0F}",
-        "Spear": "\u{1F531}",
-        "Pike": "\u{1F531}",
-        "Halberd": "\u{1F531}",
-        "Poleaxe": "\u{1FA93}",
-        "Axe": "\u{1FA93}",
-        "Sword": "\u{1F5E1}\u{FE0F}",
-        "Mace": "\u{1F528}",
-        "Short Bow": "\u{1F3F9}",
-        "Longbow": "\u{1F3F9}",
-        "Crossbow": "\u{1F3F9}",
-        "Mangonel": "\u2728"
-    };
-    return map[item] || "\u{1F4E6}";
+    return typeof getIconSVG === "function" ? getIconSVG(item, "ui-icon") : "";
 }
 function updateUI() {
     window.uiNeedsUpdate = true;

@@ -59,7 +59,7 @@
             <button id="btn-easy-mode" class="action-btn" style="padding: 20px 40px; font-size: 1.5em; cursor: pointer; background: linear-gradient(to bottom, #7db37d, #497a49); color: white;">Play Easy Mode</button>
             <button id="btn-medium-mode" class="action-btn" style="padding: 20px 40px; font-size: 1.5em; cursor: pointer; background: linear-gradient(to bottom, #d68545, #a5611d); color: white;">Play Medium Mode</button>
             <button id="btn-hard-mode" class="action-btn" style="padding: 20px 40px; font-size: 1.5em; cursor: pointer; background: linear-gradient(to bottom, #d64545, #a51d1d); color: white;">Play Hard Mode</button>
-            <button id="btn-pvp-mode" class="action-btn" style="padding: 20px 40px; font-size: 1.5em; cursor: pointer; background: linear-gradient(to bottom, #3b6fb6, #1d437a); color: white; border-color: #ffd54f;">⚔️ Play PvP (Online)</button>
+            <button id="btn-pvp-mode" class="action-btn" style="padding: 20px 40px; font-size: 1.5em; cursor: pointer; background: linear-gradient(to bottom, #3b6fb6, #1d437a); color: white; border-color: #ffd54f;"><span data-icon="swords_crossed"></span> Play PvP (Online)</button>
         </div>
     </div>
 
@@ -67,7 +67,7 @@
     <div id="pvp-lobby-modal" class="parchment-theme" style="display: none;">
         <div class="pvp-lobby-card">
             <div class="pvp-lobby-header">
-                <h2>⚔️ Online PvP Lobby</h2>
+                <h2><span data-icon="swords_crossed"></span> Online PvP Lobby</h2>
                 <div style="display: flex; align-items: center; gap: 10px;">
                     <span id="pvp-lobby-ping" class="pvp-ping-pill">P2P Ready</span>
                     <button id="btn-pvp-close" class="action-btn" style="padding: 6px 14px; background: #6d4c41; color: white; cursor: pointer;">Back</button>
@@ -75,8 +75,8 @@
             </div>
 
             <div class="pvp-lobby-tabs">
-                <button id="btn-pvp-tab-host" class="pvp-tab-btn active">🏰 Host Match</button>
-                <button id="btn-pvp-tab-join" class="pvp-tab-btn">🔑 Join with Code</button>
+                <button id="btn-pvp-tab-host" class="pvp-tab-btn active"><span data-icon="keep"></span> Host Match</button>
+                <button id="btn-pvp-tab-join" class="pvp-tab-btn"><span data-icon="key"></span> Join with Code</button>
             </div>
 
             <div id="pvp-lobby-status" class="pvp-status-banner">Creating room...</div>
@@ -108,7 +108,7 @@
                             <div style="display: flex; gap: 6px; align-items: center;">
                                 <input id="pvp-seed-input" type="text" placeholder="Random" autocomplete="off" spellcheck="false" style="flex: 1; min-width: 110px; padding: 6px 8px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-family: monospace; font-weight: 700; font-size: 0.9em;">
                                 <button id="btn-pvp-copy-seed" type="button" class="wood-btn-gold" style="width: auto; margin-top: 0; padding: 5px 10px; font-size: 0.8em;">Copy</button>
-                                <button id="btn-pvp-random-seed" type="button" class="action-btn" style="padding: 5px 9px; font-size: 0.8em; cursor: pointer;">🎲</button>
+                                <button id="btn-pvp-random-seed" type="button" class="action-btn" style="padding: 5px 9px; font-size: 0.8em; cursor: pointer;" title="Random Seed"><span data-icon="dice"></span></button>
                             </div>
                         </div>
                     </div>
@@ -139,13 +139,13 @@
                     </select>
 
                     <div id="pvp-custom-resources" class="pvp-custom-grid" style="display: none;">
-                        <label>🪙 Gold <input id="pvp-res-gold" type="number" min="0" max="999999" value="200"></label>
-                        <label>🌾 Food <input id="pvp-res-food" type="number" min="0" max="999999" value="200"></label>
-                        <label>🥖 Bread <input id="pvp-res-bread" type="number" min="0" max="999999" value="100"></label>
-                        <label>🪵 Wood <input id="pvp-res-wood" type="number" min="0" max="999999" value="200"></label>
-                        <label>🪨 Stone <input id="pvp-res-stone" type="number" min="0" max="999999" value="200"></label>
-                        <label>⛓️ Iron <input id="pvp-res-iron" type="number" min="0" max="999999" value="200"></label>
-                        <label>⚔️ Gear <input id="pvp-res-gear" type="number" min="0" max="50" value="5"></label>
+                        <label><span data-icon="gold"></span> Gold <input id="pvp-res-gold" type="number" min="0" max="999999" value="200"></label>
+                        <label><span data-icon="food"></span> Food <input id="pvp-res-food" type="number" min="0" max="999999" value="200"></label>
+                        <label><span data-icon="bread"></span> Bread <input id="pvp-res-bread" type="number" min="0" max="999999" value="100"></label>
+                        <label><span data-icon="wood"></span> Wood <input id="pvp-res-wood" type="number" min="0" max="999999" value="200"></label>
+                        <label><span data-icon="stone"></span> Stone <input id="pvp-res-stone" type="number" min="0" max="999999" value="200"></label>
+                        <label><span data-icon="iron"></span> Iron <input id="pvp-res-iron" type="number" min="0" max="999999" value="200"></label>
+                        <label><span data-icon="swords_crossed"></span> Gear <input id="pvp-res-gear" type="number" min="0" max="50" value="5"></label>
                     </div>
                 </div>
 
@@ -447,23 +447,23 @@
         <div id="pvp-hud-badge" style="display: none; align-items: center; padding: 3px 10px; margin-right: 10px; border-radius: 4px; background: rgba(25, 18, 12, 0.85); border: 1px solid #8b5a2b; color: #fff; font-family: 'Outfit', sans-serif; font-size: 0.82em; white-space: nowrap;"></div>
         
         <div class="inventory-status-trigger" id="keep-inv-trigger" style="margin-right: 15px;">
-            
-            🏰 <div class="global-inv-tooltip" id="keep-inv-tooltip">
+            <span data-icon="keep"></span>
+            <div class="global-inv-tooltip" id="keep-inv-tooltip">
                 <strong>Keep Inventory:</strong>
                 <div id="keep-inv-list">None</div>
             </div>
         </div>
         
         <div class="resource-container" style="flex: 1; justify-content: flex-start; gap: 8px;">
-            <div class="res-box" title="Gold (Used for training units)"> <span style="font-family: 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;">🪙</span> <span id="res-gold">100</span>g</div>
-            <div class="res-box" id="food-container" title="Food / Premium Food (Eat for +1 Gold)"> <span style="font-family: 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;">🌾</span> <span id="res-food">100</span> / <span id="res-premium_food" style="color: #4caf50;">0</span></div>
-            <div class="res-box" title="Wood (Used for building and bows)"> <span style="font-family: 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;">🪵</span> <span id="res-wood">100</span></div>
-            <div class="res-box" title="Stone (Used for mines/structures)"> <span style="font-family: 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;">🪨</span> <span id="res-stone">100</span></div>
-            <div class="res-box" title="Iron (Used for smithing weapons/armors)"> <span style="font-family: 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif;">⛓️</span> <span id="res-iron">100</span></div>
+            <div class="res-box" title="Gold (Used for training units)"><span data-icon="gold"></span> <span id="res-gold">100</span>g</div>
+            <div class="res-box" id="food-container" title="Food / Premium Food (Eat for +1 Gold)"><span data-icon="food"></span> <span id="res-food">100</span> / <span id="res-premium_food" style="color: #4caf50;">0</span></div>
+            <div class="res-box" title="Wood (Used for building and bows)"><span data-icon="wood"></span> <span id="res-wood">100</span></div>
+            <div class="res-box" title="Stone (Used for mines/structures)"><span data-icon="stone"></span> <span id="res-stone">100</span></div>
+            <div class="res-box" title="Iron (Used for smithing weapons/armors)"><span data-icon="iron"></span> <span id="res-iron">100</span></div>
         </div>
         
         <div class="inventory-status-trigger" id="pop-trigger" style="margin-left: 10px;">
-             👥 <span id="player-pop">0 / 0</span>
+            <span data-icon="population"></span> <span id="player-pop">0 / 0</span>
             <div class="global-inv-tooltip" id="pop-tooltip">
                 <strong>Population Breakdown:</strong>
                 <div>Total Peasants (No Army): <span id="pop-total-peasants">0</span></div>
@@ -475,11 +475,11 @@
         </div>
 
         <div class="inventory-status-trigger" id="idle-trigger" style="margin-left: 10px; cursor: default;">
-            💤 Idle: <span id="player-idle">0</span>
+            <span data-icon="idle"></span> Idle: <span id="player-idle">0</span>
         </div>
 
         <div class="inventory-status-trigger" id="horses-trigger" style="margin-left: 10px;">
-             🐎 <span id="player-horses">0 / 0</span>
+            <span data-icon="horse"></span> <span id="player-horses">0 / 0</span>
             <div class="global-inv-tooltip" id="horses-tooltip">
                 <strong>Horse Distribution:</strong>
                 <div>In Stables (Ready): <span id="horses-stables">0</span></div>
@@ -488,7 +488,7 @@
             </div>
         </div>
 
-        <div class="inventory-status-trigger" id="army-trigger" style="margin-left: 10px;"> <span style="font-family: \'Segoe UI Emoji\', \'Apple Color Emoji\', sans-serif;">&#x2694;&#xFE0F;</span> <span id="player-military">0</span>
+        <div class="inventory-status-trigger" id="army-trigger" style="margin-left: 10px;"><span data-icon="swords_crossed"></span> <span id="player-military">0</span>
             <div class="global-inv-tooltip" id="army-tooltip">
                 <strong>Military Breakdown:</strong>
                 <div id="army-breakdown-list">None</div>
@@ -502,7 +502,7 @@
         </div>
 
         <div class="inventory-status-trigger" id="siege-trigger" style="margin-left: 10px;">
-            🔧 <span id="player-siege">0</span>
+            <span data-icon="wrench"></span> <span id="player-siege">0</span>
             <div class="global-inv-tooltip" id="siege-tooltip">
                 <strong>Siege Engines:</strong>
                 <div id="siege-breakdown-list">None</div>
@@ -510,7 +510,8 @@
         </div>
 
         <div class="inventory-status-trigger" id="global-inv-trigger" style="margin-left: 10px;">
-            🛡️ <div class="global-inv-tooltip" id="global-inv-tooltip">
+            <span data-icon="shield"></span>
+            <div class="global-inv-tooltip" id="global-inv-tooltip">
                 <strong>Barracks Weapons:</strong>
                 <div>Spear: <span id="inv-Spear">0</span> | Pike: <span id="inv-Pike">0</span></div>
                 <div>Halberd: <span id="inv-Halberd">0</span> | Poleaxe: <span id="inv-Poleaxe">0</span></div>
@@ -540,11 +541,11 @@
                 <h3 id="selection-title" style="margin: 0; border: none; padding: 0;">No Selection</h3>
                 <div style="display: flex; gap: 4px; align-items: center;">
                     <div id="aggro-controls" style="display: none; gap: 4px; align-items: center;">
-                        <button id="btn-toggle-mount" onclick="toggleMount()" class="wood-btn" style="padding: 2px; width: 22px; height: 22px; font-size: 14px; margin: 0; min-height: unset; display: none; align-items: center; justify-content: center; line-height: 1;" title="Toggle Mount">&#x1F40E;</button>
-                        <button id="btn-toggle-aggro" onclick="toggleAggro()" class="wood-btn" style="padding: 2px; width: 22px; height: 22px; font-size: 14px; margin: 0; min-height: unset; display: flex; align-items: center; justify-content: center; line-height: 1;" title="Toggle Aggro">&#x1F610;</button>
-                        <button id="btn-reset-aggro" onclick="resetAggro()" class="wood-btn" style="padding: 2px; width: 22px; height: 22px; font-size: 12px; margin: 0; min-height: unset; display: flex; align-items: center; justify-content: center; line-height: 1;" title="Reset Default Aggro">&#x1F504;</button>
+                        <button id="btn-toggle-mount" onclick="toggleMount()" class="wood-btn" style="padding: 2px; width: 22px; height: 22px; font-size: 14px; margin: 0; min-height: unset; display: none; align-items: center; justify-content: center; line-height: 1;" title="Toggle Mount"><span data-icon="horse" data-icon-class="ui-icon-mini"></span></button>
+                        <button id="btn-toggle-aggro" onclick="toggleAggro()" class="wood-btn" style="padding: 2px; width: 22px; height: 22px; font-size: 14px; margin: 0; min-height: unset; display: flex; align-items: center; justify-content: center; line-height: 1;" title="Toggle Aggro"><span data-icon="aggro_mixed" data-icon-class="ui-icon-mini"></span></button>
+                        <button id="btn-reset-aggro" onclick="resetAggro()" class="wood-btn" style="padding: 2px; width: 22px; height: 22px; font-size: 12px; margin: 0; min-height: unset; display: flex; align-items: center; justify-content: center; line-height: 1;" title="Reset Default Aggro"><span data-icon="reset" data-icon-class="ui-icon-mini"></span></button>
                     </div>
-                    <button id="btn-attack-ground" class="wood-btn" style="display: none; padding: 2px; width: 22px; height: 22px; font-size: 14px; margin: 0; min-height: unset; align-items: center; justify-content: center; line-height: 1;" title="Attack Ground [G]">&#x1F3AF;</button>
+                    <button id="btn-attack-ground" class="wood-btn" style="display: none; padding: 2px; width: 22px; height: 22px; font-size: 14px; margin: 0; min-height: unset; align-items: center; justify-content: center; line-height: 1;" title="Attack Ground [G]"><span data-icon="target" data-icon-class="ui-icon-mini"></span></button>
                     <div id="zzz-controls" style="display: none; gap: 4px; align-items: center;">
                         <button id="btn-toggle-zzz" onpointerdown="toggleZzz()" class="wood-btn" style="padding: 2px; width: 28px; height: 22px; font-size: 10px; margin: 0; min-height: unset; display: flex; align-items: center; justify-content: center; line-height: 1; font-weight: bold;" title="Toggle Building State (ON/OFF)">ON</button>
                     </div>
@@ -570,10 +571,10 @@
                     <button id="tab-luxuries" class="tab-btn">Luxuries</button>
                     <button id="tab-military" class="tab-btn">Military</button>
                     <button id="tab-walls" class="tab-btn">Walls</button>
-                    <button id="tab-repair" class="tab-btn emoji-tab-btn" style="background-color: #2e7d32; color: white;" title="Repair">🛠️</button>
-                    <button id="tab-cancel" class="tab-btn emoji-tab-btn" style="background-color: #546e7a; color: white;" title="Cancel&#10;Double-click to cancel all plans.">🚫</button>
-                    <button id="tab-demolish" class="tab-btn emoji-tab-btn" style="background-color: #d32f2f; color: white;" title="Demolish">💣</button>
-                    <button id="btn-undo" class="tab-btn emoji-tab-btn" style="background-color: #ffa000; color: white;" title="Undo">↩️</button>
+                    <button id="tab-repair" class="tab-btn emoji-tab-btn" style="background-color: #2e7d32; color: white;" title="Repair"><span data-icon="repair_tools"></span></button>
+                    <button id="tab-cancel" class="tab-btn emoji-tab-btn" style="background-color: #546e7a; color: white;" title="Cancel&#10;Double-click to cancel all plans."><span data-icon="cancel"></span></button>
+                    <button id="tab-demolish" class="tab-btn emoji-tab-btn" style="background-color: #d32f2f; color: white;" title="Demolish"><span data-icon="bomb"></span></button>
+                    <button id="btn-undo" class="tab-btn emoji-tab-btn" style="background-color: #ffa000; color: white;" title="Undo"><span data-icon="undo"></span></button>
                 </div>
                 
                 <!-- Multi-Unit Selection Tabs Container -->
@@ -610,7 +611,7 @@
                         <button id="btn-cancel-military-queue" class="wood-btn" style="padding: 2px 6px; font-size: 10px; background: #d32f2f; color: white; min-width: auto; height: auto;">CANCEL</button>
                     </div>
                     <div id="barracks-armor-controls" style="display: flex; align-items: center; gap: 15px;">
-<button id="btn-armor-lock" onclick="toggleArmorLock()" class="wood-btn" style="padding: 2px 6px; font-size: 14px; min-width: auto; height: auto;" title="Toggle Strict Armor Requirement">&#x1F513;</button>
+<button id="btn-armor-lock" onclick="toggleArmorLock()" class="wood-btn" style="padding: 2px 6px; font-size: 14px; min-width: auto; height: auto;" title="Toggle Strict Armor Requirement"><span data-icon="lock_open"></span></button>
                     <label style="color: #3e2723; font-weight: bold; margin-bottom: 0;">Equip Armor & Mount:</label>
                     <div class="checkbox-group" style="display: flex; gap: 10px; align-items: center;">
                         <label class="checkbox-container"><input type="checkbox" id="chk-cloth"> Cloth (<span id="stock-cloth">0</span>)<span class="checkmark"></span></label>
@@ -645,31 +646,31 @@
             <!-- Civilian Buildings Group -->
             <div id="group-civilian" class="action-buttons-scroll">
                 <button id="btn-build-house" class="wood-btn" title="Cost: 10 Wood. Spawns peasants.">
-                    <span class="btn-icon">🏠</span>
+                    <span class="btn-icon" data-icon="house"></span>
                     <span class="btn-text">House</span>
                 </button>
                 <button id="btn-build-farm" class="wood-btn" title="Cost: 10 Wood. Farm Food (needs Fertile Land).">
-                    <span class="btn-icon">🌾</span>
+                    <span class="btn-icon" data-icon="food"></span>
                     <span class="btn-text">Farm</span>
                 </button>
                 <button id="btn-build-woodcutter" class="wood-btn" title="Cost: 5 Wood. Harvest nearby trees.">
-                    <span class="btn-icon">🪵</span>
+                    <span class="btn-icon" data-icon="wood"></span>
                     <span class="btn-text">Woodcutter</span>
                 </button>
                 <button id="btn-build-mine" class="wood-btn" title="Cost: 10 Wood. Mine Gold/Iron/Stone (needs deposit).">
-                    <span class="btn-icon">⛏️</span>
+                    <span class="btn-icon" data-icon="pickaxe"></span>
                     <span class="btn-text">Mine</span>
                 </button>
                 <button id="btn-build-loadhouse" class="wood-btn" title="Cost: 20 Wood. Logistics wagon.">
-                    <span class="btn-icon">📦</span>
+                    <span class="btn-icon" data-icon="crate"></span>
                     <span class="btn-text">Loadhouse</span>
                 </button>
                 <button id="btn-build-stables" class="wood-btn" title="Cost: 20 Wood, 10 Gold. Breeds horses.">
-                    <span class="btn-icon">🐴</span>
+                    <span class="btn-icon" data-icon="stables"></span>
                     <span class="btn-text">Stables</span>
                 </button>
                 <button id="btn-build-market" class="wood-btn" title="Cost: 20 Wood, 10 Gold. Trade resources.">
-                    <span class="btn-icon">⚖️</span>
+                    <span class="btn-icon" data-icon="market"></span>
                     <span class="btn-text">Market</span>
                 </button>
             </div>
@@ -677,43 +678,43 @@
             <!-- Military Buildings Group -->
             <div id="group-military" class="action-buttons-scroll" style="display: none;">
                 <button id="btn-build-barracks" class="wood-btn" title="Cost: 10 Stone. Train soldiers.">
-                    <span class="btn-icon">🛡️</span>
+                    <span class="btn-icon" data-icon="shield"></span>
                     <span class="btn-text">Barracks</span>
                 </button>
                 <button id="btn-build-mercenary_post" class="wood-btn" title="Cost: 20 Wood, 100 Gold. Hire Mercenaries.">
-                    <span class="btn-icon">💰</span>
+                    <span class="btn-icon" data-icon="coin_sack"></span>
                     <span class="btn-text">Mercenary Post</span>
                 </button>
                 <button id="btn-build-siegeshop" class="wood-btn" title="Cost: 15 Wood, 5 Iron, 100 Gold. Train siege units.">
-                    <span class="btn-icon">🔧</span>
+                    <span class="btn-icon" data-icon="wrench"></span>
                     <span class="btn-text">Siege Shop</span>
                 </button>
                 <button id="btn-build-poleturner" class="wood-btn" title="Cost: 10 Wood, 100 Gold. Makes Spears & Pikes.">
-                    <span class="btn-icon">🎋</span>
+                    <span class="btn-icon" data-icon="poleturner"></span>
                     <span class="btn-text">Poleturner</span>
                 </button>
                 <button id="btn-build-gruntshop" class="wood-btn" title="Cost: 20 Wood, 100 Gold. Makes Axes & Halberds.">
-                    <span class="btn-icon">🪓</span>
+                    <span class="btn-icon" data-icon="axe"></span>
                     <span class="btn-text">Gruntshop</span>
                 </button>
                 <button id="btn-build-blacksmith" class="wood-btn" title="Cost: 20 Wood, 200 Gold. Makes Swords & Maces.">
-                    <span class="btn-icon">⚒️</span>
+                    <span class="btn-icon" data-icon="blacksmith"></span>
                     <span class="btn-text">Blacksmith</span>
                 </button>
                 <button id="btn-build-knightarms" class="wood-btn" title="Cost: 20 Wood, 200 Gold. Makes Poleaxes & Crossbows.">
-                    <span class="btn-icon">&#x269C;&#xFE0F;</span>
+                    <span class="btn-icon" data-icon="knightarms"></span>
                     <span class="btn-text">Knight Arms</span>
                 </button>
                 <button id="btn-build-fletcher" class="wood-btn" title="Cost: 20 Wood, 100 Gold. Makes Bows.">
-                    <span class="btn-icon">🏹</span>
+                    <span class="btn-icon" data-icon="bow"></span>
                     <span class="btn-text">Fletcher</span>
                 </button>
                 <button id="btn-build-tailor" class="wood-btn" title="Cost: 10 Wood, 100 Gold. Makes Cloth & Leather armors.">
-                    <span class="btn-icon">🧵</span>
+                    <span class="btn-icon" data-icon="tailor"></span>
                     <span class="btn-text">Tailor</span>
                 </button>
                 <button id="btn-build-armorer" class="wood-btn" title="Cost: 20 Wood, 200 Gold. Makes Chain & Plate armors.">
-                    <span class="btn-icon">🥋</span>
+                    <span class="btn-icon" data-icon="armorer"></span>
                     <span class="btn-text">Armorer</span>
                 </button>
             </div>
@@ -723,14 +724,14 @@
                 <style>#group-walls .wood-btn { width: 68px; padding: 4px; }</style>
                 <!-- Tools (Left Column) -->
                 <div style="display: flex; flex-wrap: wrap; gap: 5px; flex-grow: 1; align-content: flex-start;">
-                    <button id="btn-tool-freehand" class="wood-btn active-prod" title="Draw walls freehand"><span class="btn-icon">🌊</span><span class="btn-text">Freehand</span></button>
-                    <button id="btn-tool-line" class="wood-btn" title="Draw straight lines"><span class="btn-icon">📏</span><span class="btn-text">Line</span></button>
-                    <button id="btn-tool-box" class="wood-btn" title="Draw box shapes"><span class="btn-icon">🔲</span><span class="btn-text">Box</span></button>
-                    <button id="btn-tool-circle" class="wood-btn" title="Draw circular shapes"><span class="btn-icon">⭕</span><span class="btn-text">Circle</span></button>
-                    <button id="btn-tool-ramp" class="wood-btn" title="Draw ramps/stairs"><span class="btn-icon">📉</span><span class="btn-text">Ramp</span></button>
-                    <button id="btn-build-gatehouse" class="wood-btn" title="Drag to draw gatehouse. (Cost: 2 Stone/vol)"><span class="btn-icon">🚪</span><span class="btn-text">Gate</span></button>
-                    <button id="btn-build-tower" class="wood-btn" title="Click or drag to draw tower. (Cost: 2 Stone/vol)"><span class="btn-icon">🗼</span><span class="btn-text">Tower</span></button>
-                    <button id="btn-tool-delete" class="wood-btn" style="border-color: #d32f2f;" title="Drag to delete units/buildings (100% refund planned, 50% built)"><span class="btn-icon">💣</span><span class="btn-text" style="color: #d32f2f;">Delete</span></button>
+                    <button id="btn-tool-freehand" class="wood-btn active-prod" title="Draw walls freehand"><span class="btn-icon" data-icon="tool_freehand"></span><span class="btn-text">Freehand</span></button>
+                    <button id="btn-tool-line" class="wood-btn" title="Draw straight lines"><span class="btn-icon" data-icon="tool_line"></span><span class="btn-text">Line</span></button>
+                    <button id="btn-tool-box" class="wood-btn" title="Draw box shapes"><span class="btn-icon" data-icon="tool_box"></span><span class="btn-text">Box</span></button>
+                    <button id="btn-tool-circle" class="wood-btn" title="Draw circular shapes"><span class="btn-icon" data-icon="tool_circle"></span><span class="btn-text">Circle</span></button>
+                    <button id="btn-tool-ramp" class="wood-btn" title="Draw ramps/stairs"><span class="btn-icon" data-icon="tool_ramp"></span><span class="btn-text">Ramp</span></button>
+                    <button id="btn-build-gatehouse" class="wood-btn" title="Drag to draw gatehouse. (Cost: 2 Stone/vol)"><span class="btn-icon" data-icon="gatehouse"></span><span class="btn-text">Gate</span></button>
+                    <button id="btn-build-tower" class="wood-btn" title="Click or drag to draw tower. (Cost: 2 Stone/vol)"><span class="btn-icon" data-icon="tower"></span><span class="btn-text">Tower</span></button>
+                    <button id="btn-tool-delete" class="wood-btn" style="border-color: #d32f2f;" title="Drag to delete units/buildings (100% refund planned, 50% built)"><span class="btn-icon" data-icon="bomb"></span><span class="btn-text" style="color: #d32f2f;">Delete</span></button>
                 </div>
                 
                 <!-- Options (Middle Column) -->
@@ -788,23 +789,23 @@
             <!-- Luxuries Buildings Group -->
             <div id="group-luxuries" class="action-buttons-scroll" style="display: none;">
                 <button id="btn-build-bakery" class="wood-btn" title="Cost: 20 Wood. Bakes premium food.">
-                    <span class="btn-icon">🥖</span>
+                    <span class="btn-icon" data-icon="bread"></span>
                     <span class="btn-text">Bakery</span>
                 </button>
                 <button id="btn-build-brewery" class="wood-btn" title="Cost: 20 Wood. Brews ale.">
-                    <span class="btn-icon">🍻</span>
+                    <span class="btn-icon" data-icon="brewery"></span>
                     <span class="btn-text">Brewery</span>
                 </button>
                 <button id="btn-build-carpenter" class="wood-btn" title="Cost: 20 Wood. Crafts furniture.">
-                    <span class="btn-icon">🪑</span>
+                    <span class="btn-icon" data-icon="furniture"></span>
                     <span class="btn-text">Carpenter</span>
                 </button>
                 <button id="btn-build-jeweler" class="wood-btn" title="Cost: 20 Wood, 200 Gold. Crafts gems.">
-                    <span class="btn-icon">💎</span>
+                    <span class="btn-icon" data-icon="gem"></span>
                     <span class="btn-text">Jeweler</span>
                 </button>
                 <button id="btn-build-whitesmith" class="wood-btn" title="Cost: 20 Wood, 300 Gold. Crafts fine wares.">
-                    <span class="btn-icon">🍴</span>
+                    <span class="btn-icon" data-icon="fine_wares"></span>
                     <span class="btn-text">Whitesmith</span>
                 </button>
             </div>
@@ -820,7 +821,7 @@
                     <div class="train-label">Spear</div>
                     <div class="train-icons">
                         <svg class="weapon-icon" viewBox="0 0 24 24"><line x1="4" y1="20" x2="18" y2="6" stroke="#8d6e63" stroke-width="2" stroke-linecap="round"/><polygon points="17,7 22,2 17,11" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/></svg>
-                        <span class="shop-badge" title="Poleturner" style="font-family: 'Segoe UI Emoji', sans-serif;">&#x1F38B;</span>
+                        <span class="shop-badge" title="Poleturner" data-icon="poleturner"></span>
                     </div>
                     <div class="train-numbers"><span id="stock-Spear" class="stock-num" title="In Stock">0</span><span id="queue-Spear" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -829,7 +830,7 @@
                     <div class="train-label">Pike</div>
                     <div class="train-icons">
                         <svg class="weapon-icon" viewBox="0 0 24 24"><line x1="2" y1="22" x2="20" y2="4" stroke="#8d6e63" stroke-width="2" stroke-linecap="round"/><polygon points="19,5 23,1 19,9" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/></svg>
-                        <span class="shop-badge" title="Poleturner" style="font-family: 'Segoe UI Emoji', sans-serif;">&#x1F38B;</span>
+                        <span class="shop-badge" title="Poleturner" data-icon="poleturner"></span>
                     </div>
                     <div class="train-numbers"><span id="stock-Pike" class="stock-num" title="In Stock">0</span><span id="queue-Pike" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -838,8 +839,8 @@
                     <div class="train-price">10</div>
                     <div class="train-label">Axe</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">&#x1FA93;</span>
-                        <span class="shop-badge" title="Gruntshop" style="font-family: 'Segoe UI Emoji', sans-serif;">&#x1FA93;</span>
+                        <span data-icon="axe" data-icon-class="weapon-icon"></span>
+                        <span class="shop-badge" title="Gruntshop" data-icon="axe"></span>
                     </div>
                     <div class="train-numbers"><span id="stock-Axe" class="stock-num" title="In Stock">0</span><span id="queue-Axe" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -848,7 +849,7 @@
                     <div class="train-label">Halberd</div>
                     <div class="train-icons">
                         <svg class="weapon-icon" viewBox="0 0 24 24"><line x1="5" y1="21" x2="14" y2="8" stroke="#8d6e63" stroke-width="2" stroke-linecap="round"/><polygon points="13,9 21,1 15,11" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/><path d="M12,7 Q8,6 10,12 Q14,11 12,7 Z" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/><polygon points="14,10 18,13 15,14" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/></svg>
-                        <span class="shop-badge" title="Gruntshop" style="font-family: 'Segoe UI Emoji', sans-serif;">&#x1FA93;</span>
+                        <span class="shop-badge" title="Gruntshop" data-icon="axe"></span>
                     </div>
                     <div class="train-numbers"><span id="stock-Halberd" class="stock-num" title="In Stock">0</span><span id="queue-Halberd" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -858,7 +859,7 @@
                     <div class="train-label">Sword</div>
                     <div class="train-icons">
                         <svg class="weapon-icon" viewBox="0 0 24 24"><line x1="5" y1="19" x2="9" y2="15" stroke="#5d4037" stroke-width="2" stroke-linecap="round"/><line x1="6" y1="14" x2="10" y2="18" stroke="#fbc02d" stroke-width="2" stroke-linecap="round"/><polygon points="9,15 21,3 15,9" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/></svg>
-                        <span class="shop-badge" title="Blacksmith" style="font-family: 'Segoe UI Emoji', sans-serif;">&#x2692;&#xFE0F;</span>
+                        <span class="shop-badge" title="Blacksmith" data-icon="blacksmith"></span>
                     </div>
                     <div class="train-numbers"><span id="stock-Sword" class="stock-num" title="In Stock">0</span><span id="queue-Sword" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -867,7 +868,7 @@
                     <div class="train-label">Mace</div>
                     <div class="train-icons">
                         <svg class="weapon-icon" viewBox="0 0 24 24"><line x1="6" y1="22" x2="16" y2="12" stroke="#8d6e63" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="12" r="3.5" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/><polygon points="16,8.5 17,6 15,6" fill="#cfd8dc"/><polygon points="16,15.5 17,18 15,18" fill="#cfd8dc"/><polygon points="19.5,12 22,11 22,13" fill="#cfd8dc"/><polygon points="12.5,12 10,11 10,13" fill="#cfd8dc"/><polygon points="18.5,9.5 21,7 19.5,7" fill="#cfd8dc"/></svg>
-                        <span class="shop-badge" title="Blacksmith" style="font-family: 'Segoe UI Emoji', sans-serif;">&#x2692;&#xFE0F;</span>
+                        <span class="shop-badge" title="Blacksmith" data-icon="blacksmith"></span>
                     </div>
                     <div class="train-numbers"><span id="stock-Mace" class="stock-num" title="In Stock">0</span><span id="queue-Mace" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -877,7 +878,7 @@
                     <div class="train-label">Poleaxe</div>
                     <div class="train-icons">
                         <svg class="weapon-icon" viewBox="0 0 24 24"><line x1="5" y1="21" x2="14" y2="8" stroke="#8d6e63" stroke-width="2" stroke-linecap="round"/><polygon points="13,9 18,3 15,11" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/><path d="M12,7 Q8,6 10,12 Q14,11 12,7 Z" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/><rect x="14" y="8" width="3" height="4" transform="rotate(45 14 8)" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/></svg>
-                        <span class="shop-badge" title="Knight Arms" style="font-family: 'Segoe UI Emoji', sans-serif;">&#x269C;&#xFE0F;</span>
+                        <span class="shop-badge" title="Knight Arms" data-icon="knightarms"></span>
                     </div>
                     <div class="train-numbers"><span id="stock-Poleaxe" class="stock-num" title="In Stock">0</span><span id="queue-Poleaxe" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -886,7 +887,7 @@
                     <div class="train-label">Crossbow</div>
                     <div class="train-icons">
                         <svg class="weapon-icon" viewBox="0 0 24 24"><line x1="12" y1="20" x2="12" y2="6" stroke="#5d4037" stroke-width="3" stroke-linecap="round"/><path d="M4,10 Q12,6 20,10" fill="none" stroke="#8d6e63" stroke-width="2"/><line x1="4" y1="10" x2="12" y2="14" stroke="#90a4ae" stroke-width="1"/><line x1="20" y1="10" x2="12" y2="14" stroke="#90a4ae" stroke-width="1"/><line x1="12" y1="14" x2="12" y2="2" stroke="#cfd8dc" stroke-width="2"/><polygon points="12,2 10,6 14,6" fill="#cfd8dc"/></svg>
-                        <span class="shop-badge" title="Knight Arms" style="font-family: 'Segoe UI Emoji', sans-serif;">&#x269C;&#xFE0F;</span>
+                        <span class="shop-badge" title="Knight Arms" data-icon="knightarms"></span>
                     </div>
                     <div class="train-numbers"><span id="stock-Crossbow" class="stock-num" title="In Stock">0</span><span id="queue-Crossbow" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -896,7 +897,7 @@
                     <div class="train-label">Short Bow</div>
                     <div class="train-icons">
                         <svg class="weapon-icon" viewBox="0 0 24 24"><path d="M16,3 Q20,12 16,21" fill="none" stroke="#8d6e63" stroke-width="2.5" stroke-linecap="round"/><polyline points="16,3 8,12 16,21" fill="none" stroke="#90a4ae" stroke-width="1"/><line x1="4" y1="12" x2="22" y2="12" stroke="#cfd8dc" stroke-width="2"/><polygon points="22,12 18,10 18,14" fill="#cfd8dc"/></svg>
-                        <span class="shop-badge" title="Fletcher" style="font-family: 'Segoe UI Emoji', sans-serif;">&#x1F3F9;</span>
+                        <span class="shop-badge" title="Fletcher" data-icon="bow"></span>
                     </div>
                     <div class="train-numbers"><span id="stock-ShortBow" class="stock-num" title="In Stock">0</span><span id="queue-ShortBow" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -905,7 +906,7 @@
                     <div class="train-label">Longbow</div>
                     <div class="train-icons">
                         <svg class="weapon-icon-large" viewBox="0 0 24 24" style="margin-top: -2px; margin-bottom: -2px;"><path d="M16,1 Q22,12 16,23" fill="none" stroke="#8d6e63" stroke-width="3" stroke-linecap="round"/><polyline points="16,1 6,12 16,23" fill="none" stroke="#90a4ae" stroke-width="1"/><line x1="2" y1="12" x2="24" y2="12" stroke="#cfd8dc" stroke-width="2.5"/><polygon points="24,12 19,9 19,15" fill="#cfd8dc"/></svg>
-                        <span class="shop-badge" title="Fletcher" style="font-family: 'Segoe UI Emoji', sans-serif;">&#x1F3F9;</span>
+                        <span class="shop-badge" title="Fletcher" data-icon="bow"></span>
                     </div>
                     <div class="train-numbers"><span id="stock-Longbow" class="stock-num" title="In Stock">0</span><span id="queue-Longbow" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -916,7 +917,7 @@
                     <div class="train-price">20</div>
                     <div class="train-label">Grunt</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">&#x1FA96;</span>
+                        <span data-icon="grunt" data-icon-class="weapon-icon"></span>
                     </div>
                     <div class="train-numbers"><span id="queue-Grunt" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -924,7 +925,7 @@
                     <div class="train-price">50</div>
                     <div class="train-label">Slinger</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">&#x1FAA2;</span>
+                        <span data-icon="slinger" data-icon-class="weapon-icon"></span>
                     </div>
                     <div class="train-numbers"><span id="queue-Slinger" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -932,7 +933,7 @@
                     <div class="train-price">100</div>
                     <div class="train-label">Spy</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">&#x1F575;&#xFE0F;</span>
+                        <span data-icon="spy" data-icon-class="weapon-icon"></span>
                     </div>
                     <div class="train-numbers"><span id="queue-Spy" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -940,7 +941,7 @@
                     <div class="train-price">177</div>
                     <div class="train-label">Thug</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">&#x1F576;&#xFE0F;</span>
+                        <span data-icon="thug" data-icon-class="weapon-icon"></span>
                     </div>
                     <div class="train-numbers"><span id="queue-Thug" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -948,7 +949,7 @@
                     <div class="train-price">400</div>
                     <div class="train-label">Brute</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">&#x1F98D;</span>
+                        <span data-icon="brute" data-icon-class="weapon-icon"></span>
                     </div>
                     <div class="train-numbers"><span id="queue-Brute" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -956,7 +957,7 @@
                     <div class="train-price">500</div>
                     <div class="train-label">Assassin</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">&#x1F977;</span>
+                        <span data-icon="assassin" data-icon-class="weapon-icon"></span>
                     </div>
                     <div class="train-numbers"><span id="queue-Assassin" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -964,7 +965,7 @@
                     <div class="train-price">1000</div>
                     <div class="train-label" style="font-size: 8px; line-height: 1;">Doppel-<br>soldner</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">🪶</span>
+                        <span data-icon="feather" data-icon-class="weapon-icon"></span>
                     </div>
                     <div class="train-numbers"><span id="queue-Doppelsoldner" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -972,7 +973,7 @@
                     <div class="train-price">1777</div>
                     <div class="train-label" style="font-size: 9px; line-height: 1;">Royal<br>Knight</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">&#x1F451;</span>
+                        <span data-icon="crown" data-icon-class="weapon-icon"></span>
                     </div>
                     <div class="train-numbers"><span id="queue-RoyalKnight" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -983,7 +984,7 @@
                     <div class="train-price">150</div>
                     <div class="train-label">Shield</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">&#x1F7E8;</span>
+                        <span data-icon="siege_shield" data-icon-class="weapon-icon"></span>
                     </div>
                     <div class="train-numbers"><span id="queue-Shield" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -991,7 +992,7 @@
                     <div class="train-price">300</div>
                     <div class="train-label">Ballista</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">&#x1F3F9;</span>
+                        <span data-icon="ballista" data-icon-class="weapon-icon"></span>
                     </div>
                     <div class="train-numbers"><span id="queue-Ballista" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -999,7 +1000,7 @@
                     <div class="train-price">300</div>
                     <div class="train-label">Catapult</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">&#x26F0;&#xFE0F;</span>
+                        <span data-icon="catapult" data-icon-class="weapon-icon"></span>
                     </div>
                     <div class="train-numbers"><span id="queue-Catapult" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -1007,7 +1008,7 @@
                     <div class="train-price">300</div>
                     <div class="train-label">Mangonel</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">&#x1FAA8;</span>
+                        <span data-icon="mangonel" data-icon-class="weapon-icon"></span>
                     </div>
                     <div class="train-numbers"><span id="queue-Mangonel" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -1015,7 +1016,7 @@
                     <div class="train-price">450</div>
                     <div class="train-label" style="font-size: 8px;">Trebuchet</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">&#x1F3D7;&#xFE0F;</span>
+                        <span data-icon="trebuchet" data-icon-class="weapon-icon"></span>
                     </div>
                     <div class="train-numbers"><span id="queue-Trebuchet" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -1023,7 +1024,7 @@
                     <div class="train-price">300</div>
                     <div class="train-label">Ram</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">🪵</span>
+                        <span data-icon="ram" data-icon-class="weapon-icon"></span>
                     </div>
                     <div class="train-numbers"><span id="queue-Ram" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -1031,7 +1032,7 @@
                     <div class="train-price">300</div>
                     <div class="train-label" style="font-size: 8px;">Siege Tower</div>
                     <div class="train-icons">
-                        <span class="btn-icon" style="font-size: 16px;">🗼</span>
+                        <span data-icon="siege_tower" data-icon-class="weapon-icon"></span>
                     </div>
                     <div class="train-numbers"><span id="queue-SiegeTower" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -1076,6 +1077,7 @@
 
     <!-- Game Scripts (Classic shared-scope order; 13-walls-defenses.js bootstraps init last) -->
     <script src="js/00-rng.js"></script>
+    <script src="js/00b-icons.js"></script>
     <script src="js/01-config.js"></script>
     <script src="sfx/manifest.js"></script>
     <script src="js/01b-sfx.js"></script>

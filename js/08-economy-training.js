@@ -1836,7 +1836,7 @@ window.toggleArmorLock = function(faction) {
         window.armorLockState = fState.armorLockState;
         const btn = document.getElementById("btn-armor-lock");
         if (btn) {
-            btn.innerText = fState.armorLockState ? "\uD83D\uDD12" : "\uD83D\uDD13";
+            btn.innerHTML = getIconSVG(fState.armorLockState ? "lock_closed" : "lock_open", "ui-icon");
         }
     }
 };

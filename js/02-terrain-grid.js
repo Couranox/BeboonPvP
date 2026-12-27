@@ -507,7 +507,7 @@ function syncLocalFactionAliases() {
     window.armorLockState = fState.armorLockState;
     const lockBtn = typeof document !== "undefined" ? document.getElementById("btn-armor-lock") : null;
     if (lockBtn) {
-        lockBtn.innerText = fState.armorLockState ? "\uD83D\uDD12" : "\uD83D\uDD13";
+        lockBtn.innerHTML = getIconSVG(fState.armorLockState ? "lock_closed" : "lock_open", "ui-icon");
     }
 }
 
@@ -746,11 +746,8 @@ function getSharedRepairMarkerMaterial() {
         ctx.lineWidth = 4;
         ctx.strokeStyle = "#ffffff";
         ctx.stroke();
-        ctx.font = "32px sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText("🔨", 32, 35);
         const texture = new THREE.CanvasTexture(canvas);
+        drawIconToCanvas(ctx, "hammer", 14, 14, 36, 36, function() { texture.needsUpdate = true; });
         repairMarkerMaterial = new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true });
         registerSharedGpuResource(texture);
         registerSharedGpuResource(repairMarkerMaterial);

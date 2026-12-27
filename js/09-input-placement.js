@@ -643,7 +643,7 @@ function showBuildTab(tabKey) {
         isRepairMode = true;
         isCancelMode = false;
         wallDrawMode = null;
-        document.body.style.cursor = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'32\' height=\'32\'><text y=\'24\' font-size=\'24\'>🔨</text></svg>") 16 16, pointer';
+        document.body.style.cursor = getIconCursorCss("hammer", 14, 14, "pointer");
         showStatusLog("Repair mode active. Click or drag-select damaged structures.");
         if (typeof cancelPlacement === "function") cancelPlacement();
         clearWallGhosts();
@@ -655,7 +655,7 @@ function showBuildTab(tabKey) {
         isCancelMode = true;
         isRepairMode = false;
         wallDrawMode = null;
-        document.body.style.cursor = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'32\' height=\'32\'><text y=\'24\' font-size=\'24\'>🚫</text></svg>") 16 16, not-allowed';
+        document.body.style.cursor = getIconCursorCss("cancel", 14, 14, "not-allowed");
         showStatusLog("Cancel mode active. Click or drag-select blueprints/repairs to cancel. Double-click Cancel to clear all.");
         if (typeof cancelPlacement === "function") cancelPlacement();
         clearWallGhosts();
@@ -1201,15 +1201,15 @@ function _runHoverRaycastUpdate() {
         helpHoverIndicator.visible = false;
     }
     if (hoveringBlueprint) {
-        document.body.style.cursor = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'32\' height=\'32\'><text y=\'24\' font-size=\'24\'>🔨</text></svg>") 16 16, pointer';
+        document.body.style.cursor = getIconCursorCss("hammer", 14, 14, "pointer");
     } else if (hoveringHelp) {
         document.body.style.cursor = 'pointer';
     } else if (helpMode) {
         document.body.style.cursor = 'crosshair';
     } else if (isRepairMode) {
-        document.body.style.cursor = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'32\' height=\'32\'><text y=\'24\' font-size=\'24\'>🔨</text></svg>") 16 16, pointer';
+        document.body.style.cursor = getIconCursorCss("hammer", 14, 14, "pointer");
     } else if (isCancelMode) {
-        document.body.style.cursor = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'32\' height=\'32\'><text y=\'24\' font-size=\'24\'>🚫</text></svg>") 16 16, not-allowed';
+        document.body.style.cursor = getIconCursorCss("cancel", 14, 14, "not-allowed");
     } else if (!attackGroundMode) {
         document.body.style.cursor = "default";
     }

@@ -328,16 +328,16 @@ function forceUpdateUI() {
         const keepListEl = _getUiEl("keep-inv-list");
         if (keepListEl) {
             keepListEl.innerHTML = `
-                <div>🪙 Gold: <span>${ledger.gold.spendable}</span></div>
-                <div>🌾 Food: <span>${ledger.food.spendable}</span></div>
-                <div>🥖 Premium Food: <span>${ledger.premium_food.spendable}</span></div>
-                <div>🍻 Brew: <span>${ledger.brew.spendable}</span></div>
-                <div>🪑 Furniture: <span>${ledger.furniture.spendable}</span></div>
-                <div>💎 Gem: <span>${ledger.gem.spendable}</span></div>
-                <div>🍴 Fine Wares: <span>${ledger.fine_wares.spendable}</span></div>
-                <div>🪵 Wood: <span>${ledger.wood.spendable}</span></div>
-                <div>🪨 Stone: <span>${ledger.stone.spendable}</span></div>
-                <div>⛓️ Iron: <span>${ledger.iron.spendable}</span></div>
+                <div>${getIconSVG("gold")} Gold: <span>${ledger.gold.spendable}</span></div>
+                <div>${getIconSVG("food")} Food: <span>${ledger.food.spendable}</span></div>
+                <div>${getIconSVG("bread")} Premium Food: <span>${ledger.premium_food.spendable}</span></div>
+                <div>${getIconSVG("brewery")} Brew: <span>${ledger.brew.spendable}</span></div>
+                <div>${getIconSVG("furniture")} Furniture: <span>${ledger.furniture.spendable}</span></div>
+                <div>${getIconSVG("gem")} Gem: <span>${ledger.gem.spendable}</span></div>
+                <div>${getIconSVG("fine_wares")} Fine Wares: <span>${ledger.fine_wares.spendable}</span></div>
+                <div>${getIconSVG("wood")} Wood: <span>${ledger.wood.spendable}</span></div>
+                <div>${getIconSVG("stone")} Stone: <span>${ledger.stone.spendable}</span></div>
+                <div>${getIconSVG("iron")} Iron: <span>${ledger.iron.spendable}</span></div>
             `;
         }
     }
@@ -572,67 +572,19 @@ window.toggleZzz = function(faction) {
     });
     updateSelectionHUD();
 };
-const WEAPON_SVGS = {
-    "Spear": `<svg class="weapon-icon" viewBox="0 0 24 24"><line x1="4" y1="20" x2="18" y2="6" stroke="#8d6e63" stroke-width="2" stroke-linecap="round"/><polygon points="17,7 22,2 17,11" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/></svg>`,
-    "Pike": `<svg class="weapon-icon" viewBox="0 0 24 24"><line x1="2" y1="22" x2="20" y2="4" stroke="#8d6e63" stroke-width="2" stroke-linecap="round"/><polygon points="19,5 23,1 19,9" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/></svg>`,
-    "Axe": `<span class="btn-icon" style="font-size: 16px;">🪓</span>`,
-    "Halberd": `<svg class="weapon-icon" viewBox="0 0 24 24"><line x1="5" y1="21" x2="14" y2="8" stroke="#8d6e63" stroke-width="2" stroke-linecap="round"/><polygon points="13,9 21,1 15,11" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/><path d="M12,7 Q8,6 10,12 Q14,11 12,7 Z" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/><polygon points="14,10 18,13 15,14" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/></svg>`,
-    "Sword": `<svg class="weapon-icon" viewBox="0 0 24 24"><line x1="5" y1="19" x2="9" y2="15" stroke="#5d4037" stroke-width="2" stroke-linecap="round"/><line x1="6" y1="14" x2="10" y2="18" stroke="#fbc02d" stroke-width="2" stroke-linecap="round"/><polygon points="9,15 21,3 15,9" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/></svg>`,
-    "Mace": `<svg class="weapon-icon" viewBox="0 0 24 24"><line x1="6" y1="22" x2="16" y2="12" stroke="#8d6e63" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="12" r="3.5" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/><polygon points="16,8.5 17,6 15,6" fill="#cfd8dc"/><polygon points="16,15.5 17,18 15,18" fill="#cfd8dc"/><polygon points="19.5,12 22,11 22,13" fill="#cfd8dc"/><polygon points="12.5,12 10,11 10,13" fill="#cfd8dc"/><polygon points="18.5,9.5 21,7 19.5,7" fill="#cfd8dc"/></svg>`,
-    "Poleaxe": `<svg class="weapon-icon" viewBox="0 0 24 24"><line x1="5" y1="21" x2="14" y2="8" stroke="#8d6e63" stroke-width="2" stroke-linecap="round"/><polygon points="13,9 18,3 15,11" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/><path d="M12,7 Q8,6 10,12 Q14,11 12,7 Z" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/><rect x="14" y="8" width="3" height="4" transform="rotate(45 14 8)" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/></svg>`,
-    "Crossbow": `<svg class="weapon-icon" viewBox="0 0 24 24"><line x1="12" y1="20" x2="12" y2="6" stroke="#5d4037" stroke-width="3" stroke-linecap="round"/><path d="M4,10 Q12,6 20,10" fill="none" stroke="#8d6e63" stroke-width="2"/><line x1="4" y1="10" x2="12" y2="14" stroke="#90a4ae" stroke-width="1"/><line x1="20" y1="10" x2="12" y2="14" stroke="#90a4ae" stroke-width="1"/><line x1="12" y1="14" x2="12" y2="2" stroke="#cfd8dc" stroke-width="2"/><polygon points="12,2 10,6 14,6" fill="#cfd8dc"/></svg>`,
-    "Short Bow": `<svg class="weapon-icon" viewBox="0 0 24 24"><path d="M16,3 Q20,12 16,21" fill="none" stroke="#8d6e63" stroke-width="2.5" stroke-linecap="round"/><polyline points="16,3 8,12 16,21" fill="none" stroke="#90a4ae" stroke-width="1"/><line x1="4" y1="12" x2="22" y2="12" stroke="#cfd8dc" stroke-width="2"/><polygon points="22,12 18,10 18,14" fill="#cfd8dc"/></svg>`,
-    "Longbow": `<svg class="weapon-icon-large" viewBox="0 0 24 24" style="margin-top: -2px; margin-bottom: -2px;"><path d="M16,1 Q22,12 16,23" fill="none" stroke="#8d6e63" stroke-width="3" stroke-linecap="round"/><polyline points="16,1 6,12 16,23" fill="none" stroke="#90a4ae" stroke-width="1"/><line x1="2" y1="12" x2="24" y2="12" stroke="#cfd8dc" stroke-width="2.5"/><polygon points="24,12 19,9 19,15" fill="#cfd8dc"/></svg>`,
-        "Grunt": `<span class="btn-icon" style="font-size: 16px;">🧢</span>`,
-    "Thug": `<span class="btn-icon" style="font-size: 16px;">🕶️</span>`,
-    "Brute": `<span class="btn-icon" style="font-size: 16px;">🦍</span>`,
-    "Slinger": `<span class="btn-icon" style="font-size: 16px;">🪢</span>`,
-    "Spy": `<span class="btn-icon" style="font-size: 16px;">🕵️</span>`,
-    "Assassin": `<span class="btn-icon" style="font-size: 16px;">🥷</span>`,
-    "Doppelsoldner": `<span class="btn-icon" style="font-size: 16px;">🪶</span>`,
-    "RoyalKnight": `<span class="btn-icon" style="font-size: 16px;">👑</span>`,
-    "Peasant": `<svg class="weapon-icon" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="#f5d0b5" stroke="#8d6e63" stroke-width="1"/><path d="M8,22 L8,14 Q12,12 16,14 L16,22" fill="#a1887f" stroke="#5d4037" stroke-width="1"/></svg>`,
-    "King": `<svg class="weapon-icon" viewBox="0 0 24 24"><path d="M4,20 L4,10 L8,14 L12,8 L16,14 L20,10 L20,20 Z" fill="#ffd700" stroke="#b8860b" stroke-width="1"/></svg>`,
-    "Shield": `<span class="btn-icon" style="font-size: 16px;">&#x1F7E8;</span>`,
-    "Ballista": `<span class="btn-icon" style="font-size: 16px;">🏹</span>`,
-    "Catapult": `<span class="btn-icon" style="font-size: 16px;">&#x26F0;&#xFE0F;</span>`,
-    "Trebuchet": `<span class="btn-icon" style="font-size: 16px;">&#x1F3D7;&#xFE0F;</span>`,
-    "Mangonel": `<span class="btn-icon" style="font-size: 16px;">&#x1FAA8;</span>`,
-    "Ram": `<span class="btn-icon" style="font-size: 16px;">🪵</span>`,
-    "horse": `<span class="btn-icon" style="font-size: 16px;">🐎</span>`,
-    "wagon": `<span class="btn-icon" style="font-size: 16px;">🛒</span>`,
-    "house": `<span class="btn-icon" style="font-size: 16px;">&#x1F3E0;</span>`,
-    "farm": `<span class="btn-icon" style="font-size: 16px;">&#x1F33E;</span>`,
-    "woodcutter": `<span class="btn-icon" style="font-size: 16px;">&#x1FAB5;</span>`,
-    "mine": `<span class="btn-icon" style="font-size: 16px;">&#x26CF;&#xFE0F;</span>`,
-    "loadhouse": `<span class="btn-icon" style="font-size: 16px;">&#x1F4E6;</span>`,
-    "stables": `<span class="btn-icon" style="font-size: 16px;">&#x1F434;</span>`,
-    "market": `<span class="btn-icon" style="font-size: 16px;">&#x2696;&#xFE0F;</span>`,
-    "barracks": `<span class="btn-icon" style="font-size: 16px;">&#x1F6E1;&#xFE0F;</span>`,
-    "mercenary_post": `<span class="btn-icon" style="font-size: 16px;">&#x1F4B0;</span>`,
-    "siegeshop": `<span class="btn-icon" style="font-size: 16px;">&#x1F527;</span>`,
-    "poleturner": `<span class="btn-icon" style="font-size: 16px;">&#x1F38B;</span>`,
-    "gruntshop": `<span class="btn-icon" style="font-size: 16px;">&#x1FA93;</span>`,
-    "blacksmith": `<span class="btn-icon" style="font-size: 16px;">&#x2692;&#xFE0F;</span>`,
-    "knightarms": `<span class="btn-icon" style="font-size: 16px;">&#x269C;&#xFE0F;</span>`,
-    "fletcher": `<span class="btn-icon" style="font-size: 16px;">&#x1F3F9;</span>`,
-    "tailor": `<span class="btn-icon" style="font-size: 16px;">&#x1F9F5;</span>`,
-    "armorer": `<span class="btn-icon" style="font-size: 16px;">&#x1F94B;</span>`,
-    "bakery": `<span class="btn-icon" style="font-size: 16px;">&#x1F956;</span>`,
-    "brewery": `<span class="btn-icon" style="font-size: 16px;">&#x1F37B;</span>`,
-    "carpenter": `<span class="btn-icon" style="font-size: 16px;">&#x1FA91;</span>`,
-    "jeweler": `<span class="btn-icon" style="font-size: 16px;">&#x1F48E;</span>`,
-    "whitesmith": `<span class="btn-icon" style="font-size: 16px;">&#x1F374;</span>`,
-    "gatehouse": `<span class="btn-icon" style="font-size: 16px;">&#x1F6AA;</span>`,
-    "tower": `<span class="btn-icon" style="font-size: 16px;">&#x1F5FC;</span>`,
-    "wall_column": `<span class="btn-icon" style="font-size: 16px;">&#x1F9F1;</span>`,
-    "wall_ramp": `<span class="btn-icon" style="font-size: 16px;">&#x1FA9C;</span>`,
-    "SiegeTower": `<span class="btn-icon" style="font-size: 16px;">🗼</span>`,
-    "siege_tower": `<span class="btn-icon" style="font-size: 16px;">🗼</span>`,
-    "Siege Tower": `<span class="btn-icon" style="font-size: 16px;">🗼</span>`
-};
+const WEAPON_SVGS = {};
+["Spear", "Pike", "Axe", "Halberd", "Sword", "Mace", "Poleaxe", "Crossbow", "Short Bow", "Longbow",
+ "Grunt", "Thug", "Brute", "Slinger", "Spy", "Assassin", "Doppelsoldner", "RoyalKnight",
+ "Peasant", "King", "Shield", "Ballista", "Catapult", "Trebuchet", "Mangonel", "Ram",
+ "horse", "wagon", "house", "farm", "woodcutter", "mine", "loadhouse", "stables", "market",
+ "barracks", "mercenary_post", "siegeshop", "poleturner", "gruntshop", "blacksmith", "knightarms",
+ "fletcher", "tailor", "armorer", "bakery", "brewery", "carpenter", "jeweler", "whitesmith",
+ "gatehouse", "tower", "wall_column", "wall_ramp", "SiegeTower", "siege_tower", "Siege Tower"
+].forEach(k => {
+    WEAPON_SVGS[k] = getIconSVG(k, k === "Longbow" ? "weapon-icon-large" : "weapon-icon", k === "Longbow" ? "margin-top: -2px; margin-bottom: -2px;" : "");
+});
 function getWeaponSVG(w) {
-    return WEAPON_SVGS[w] || `<svg class="weapon-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#cfd8dc" stroke="#90a4ae" stroke-width="1"/></svg>`;
+    return getIconSVG(w, w === "Longbow" ? "weapon-icon-large" : "weapon-icon", w === "Longbow" ? "margin-top: -2px; margin-bottom: -2px;" : "");
 }
 function updateSelectionHUD() {
     window._lastSelHudMs = performance.now();
@@ -886,11 +838,11 @@ function updateSelectionHUD() {
                         displayA = "Bare";
                     } else {
                         displayA = a.split('+').map(part => {
-                            if (part === "cloth") return "👕";
-                            if (part === "leather") return "👢";
-                            if (part === "chain") return "⛓️";
-                            if (part === "plate") return "🛡️";
-                            if (part === "horse") return "🐎";
+                            if (part === "cloth") return getIconSVG("cloth");
+                            if (part === "leather") return getIconSVG("leather");
+                            if (part === "chain") return getIconSVG("iron");
+                            if (part === "plate") return getIconSVG("shield");
+                            if (part === "horse") return getIconSVG("horse");
                             return part;
                         }).join('');
                     }
@@ -1153,7 +1105,8 @@ function updateSelectionHUD() {
     if (displayType === "siege_ram") displayType = "Battering Ram";
     if (displayType === "siege_tower") displayType = "Siege Tower";
     if (first.isWagon) displayType = "Loadhouse Wagon";
-    let titleStr = displayType.toUpperCase() + " (" + first.faction.toUpperCase() + ")";
+    const _escHudHtml = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    let titleHtml = _escHudHtml(displayType.toUpperCase() + " (" + first.faction.toUpperCase() + ")");
     if (first.type === "soldier") {
         let soldierName = "SOLDIER";
         if (first.weapon) {
@@ -1168,36 +1121,36 @@ function updateSelectionHUD() {
                 "Crossbow": "CROSSBOWMAN",
                 "Short Bow": "SHORTBOWMAN",
                 "Longbow": "LONGBOWMAN",
-                "Grunt": "🧢 MERCENARY GRUNT",
-                "Thug": "🕶️ MERCENARY THUG",
-                "Brute": "🦍 MERCENARY BRUTE",
-                "Slinger": "🪢 MERCENARY SLINGER",
-                "Spy": "🕵️ MERCENARY SPY",
-                "Assassin": "🥷 MERCENARY ASSASSIN",
-                "Doppelsoldner": "🪶 DOPPELSOLDNER",
-                "RoyalKnight": "👑 ROYAL KNIGHT"
+                "Grunt": `${getIconSVG("grunt")} MERCENARY GRUNT`,
+                "Thug": `${getIconSVG("thug")} MERCENARY THUG`,
+                "Brute": `${getIconSVG("brute")} MERCENARY BRUTE`,
+                "Slinger": `${getIconSVG("slinger")} MERCENARY SLINGER`,
+                "Spy": `${getIconSVG("spy")} MERCENARY SPY`,
+                "Assassin": `${getIconSVG("assassin")} MERCENARY ASSASSIN`,
+                "Doppelsoldner": `${getIconSVG("feather")} DOPPELSOLDNER`,
+                "RoyalKnight": `${getIconSVG("crown")} ROYAL KNIGHT`
             };
-            soldierName = wNameMap[first.weapon] || first.weapon.toUpperCase();
+            soldierName = wNameMap[first.weapon] || _escHudHtml(first.weapon.toUpperCase());
         }
         let armorIcons = "";
         if (first.armors && first.armors.length > 0) {
             first.armors.forEach(a => {
-                if (a === "cloth") armorIcons += "👕";
-                else if (a === "leather") armorIcons += "👢";
-                else if (a === "chain") armorIcons += "⛓️";
-                else if (a === "plate") armorIcons += "🛡️";
+                if (a === "cloth") armorIcons += getIconSVG("cloth");
+                else if (a === "leather") armorIcons += getIconSVG("leather");
+                else if (a === "chain") armorIcons += getIconSVG("iron");
+                else if (a === "plate") armorIcons += getIconSVG("shield");
             });
         }
         if (first.hasHorse) {
-            armorIcons += "🐎";
+            armorIcons += getIconSVG("horse");
         }
-        titleStr = `${soldierName} ${armorIcons} (${first.faction.toUpperCase()})`;
+        titleHtml = `${soldierName} ${armorIcons} (${_escHudHtml(first.faction.toUpperCase())})`;
     }
     if (selectedEntities.length > 1) {
-        titleStr = selectedEntities.length + " Units Selected";
+        titleHtml = _escHudHtml(selectedEntities.length + " Units Selected");
     }
     const titleEl2 = document.getElementById("selection-title");
-    if (titleEl2) titleEl2.innerText = titleStr;
+    if (titleEl2) titleEl2.innerHTML = titleHtml;
     const aggroControls = document.getElementById("aggro-controls");
     const aggroBtn = document.getElementById("btn-toggle-aggro");
     const mountBtn = document.getElementById("btn-toggle-mount");
@@ -1223,23 +1176,23 @@ function updateSelectionHUD() {
         if (hasMobiles) {
             aggroControls.style.display = "flex";
             if (aggroOnCount > 0 && aggroOffCount === 0) {
-                aggroBtn.innerText = "😡";
+                aggroBtn.innerHTML = getIconSVG("aggro_on", "ui-icon-mini");
                 aggroBtn.title = "Aggro: ON (Click to turn OFF)";
             } else if (aggroOffCount > 0 && aggroOnCount === 0) {
-                aggroBtn.innerText = "😌";
+                aggroBtn.innerHTML = getIconSVG("aggro_off", "ui-icon-mini");
                 aggroBtn.title = "Aggro: OFF (Click to turn ON)";
             } else {
-                aggroBtn.innerText = "😐";
+                aggroBtn.innerHTML = getIconSVG("aggro_mixed", "ui-icon-mini");
                 aggroBtn.title = "Aggro: MIXED (Click to turn ON)";
             }
             if (mountBtn) {
                 if (rkCount > 0) {
                     mountBtn.style.display = "flex";
                     if (rkMountedCount === rkCount) {
-                        mountBtn.innerText = "\uD83D\uDC63";
+                        mountBtn.innerHTML = getIconSVG("dismount", "ui-icon-mini");
                         mountBtn.title = "Dismount (Click to return horse to stable)";
                     } else {
-                        mountBtn.innerText = "\uD83D\uDC0E";
+                        mountBtn.innerHTML = getIconSVG("horse", "ui-icon-mini");
                         mountBtn.title = "Mount (Requires 10s and available horse)";
                     }
                 } else {
@@ -1309,9 +1262,9 @@ function updateSelectionHUD() {
                 detailsHtml += `</div>`;
             }
             detailsHtml += `
-                <div class="stat-row"><span>Armor Value:</span><span>🛡️ ${first.armor}</span></div>
-                <div class="stat-row"><span>Walk Speed:</span><span>🏃 ${first.speed.toFixed(2)}</span></div>
-                <div class="stat-row"><span>Kill Count:</span><span>💀 ${first.killCount}</span></div>
+                <div class="stat-row"><span>Armor Value:</span><span>${getIconSVG("shield")} ${first.armor}</span></div>
+                <div class="stat-row"><span>Walk Speed:</span><span>${getIconSVG("speed")} ${first.speed.toFixed(2)}</span></div>
+                <div class="stat-row"><span>Kill Count:</span><span>${getIconSVG("skull")} ${first.killCount}</span></div>
             `;
             let wStats = null;
             let displayWeaponName = "None";
@@ -1330,24 +1283,24 @@ function updateSelectionHUD() {
                 let dmgDisplay = wStats.dmg;
                 if (first.weapon === "Mangonel") dmgDisplay += " (x10)";
                 detailsHtml += `
-                    <div class="stat-row"><span>Weapon:</span><span>⚔️ ${displayWeaponName}</span></div>
-                    <div class="stat-row"><span>Damage:</span><span>💥 ${dmgDisplay}</span></div>
-                    <div class="stat-row"><span>Attack Range:</span><span>🎯 ${wStats.range}</span></div>
-                    <div class="stat-row"><span>Attack Cooldown:</span><span>⏱️ ${wStats.cd}s</span></div>
+                    <div class="stat-row"><span>Weapon:</span><span>${getIconSVG("swords_crossed")} ${displayWeaponName}</span></div>
+                    <div class="stat-row"><span>Damage:</span><span>${getIconSVG("damage")} ${dmgDisplay}</span></div>
+                    <div class="stat-row"><span>Attack Range:</span><span>${getIconSVG("target")} ${wStats.range}</span></div>
+                    <div class="stat-row"><span>Attack Cooldown:</span><span>${getIconSVG("cooldown")} ${wStats.cd}s</span></div>
                 `;
                 if (wStats.prepTime > 0) {
-                    detailsHtml += `<div class="stat-row"><span>Windup Time:</span><span>⏳ ${wStats.prepTime}s</span></div>`;
+                    detailsHtml += `<div class="stat-row"><span>Windup Time:</span><span>${getIconSVG("windup")} ${wStats.prepTime}s</span></div>`;
                 }
             } else if (first.type === "siege_tower") {
                 const passengers = getSiegeTowerPassengers(first);
                 detailsHtml += `
-                    <div class="stat-row"><span>Type:</span><span>🏰 Siege Assault Tower</span></div>
+                    <div class="stat-row"><span>Type:</span><span>${getIconSVG("keep")} Siege Assault Tower</span></div>
                     <div class="stat-row"><span>Role:</span><span>Scales walls & transports infantry</span></div>
-                    <div class="stat-row"><span>Troops Aboard:</span><span>👥 ${passengers.length}/4</span></div>
+                    <div class="stat-row"><span>Troops Aboard:</span><span>${getIconSVG("population")} ${passengers.length}/4</span></div>
                 `;
             } else if (first.type === "siege_shield") {
                 detailsHtml += `
-                    <div class="stat-row"><span>Type:</span><span>🛡️ Mobile Cover</span></div>
+                    <div class="stat-row"><span>Type:</span><span>${getIconSVG("shield")} Mobile Cover</span></div>
                     <div class="stat-row"><span>Role:</span><span>Protects troops from arrows</span></div>
                 `;
             }
@@ -1389,7 +1342,7 @@ function updateSelectionHUD() {
         } else {
             const mat = first.material || (["wall_column", "wall_ramp", "gatehouse", "tower"].includes(first.type) ? "stone" : "wood");
             detailsHtml += `
-                <div class="stat-row"><span>Armor Value:</span><span>🛡️ ${first.armor || 0}</span></div>
+                <div class="stat-row"><span>Armor Value:</span><span>${getIconSVG("shield")} ${first.armor || 0}</span></div>
                 <div class="stat-row"><span>Material:</span><span style="text-transform: capitalize;">${mat}</span></div>
             `;
             if (first.type === "wall_column" || first.type === "wall_ramp" || first.type === "gatehouse" || first.type === "tower") {
@@ -1402,7 +1355,7 @@ function updateSelectionHUD() {
             if ((first.type === "gatehouse" || first.type === "keep") && first.faction === localFaction) {
                 const mode = first.gateMode || "AUTO";
                 if (first.type === "gatehouse" && first.isZzz) {
-                    detailsHtml += `<div class="stat-row" style="color: #ff6b6b; font-weight: bold;"><span>Gate Status:</span><span>⚠️ CONTESTED (OFF)</span></div>`;
+                    detailsHtml += `<div class="stat-row" style="color: #ff6b6b; font-weight: bold;"><span>Gate Status:</span><span>${getIconSVG("warning")} CONTESTED (OFF)</span></div>`;
                 }
                 detailsHtml += `
                     <div style="margin-top: 10px; display: flex; gap: 5px;">
@@ -1417,14 +1370,14 @@ function updateSelectionHUD() {
                 detailsHtml += `<div class="stat-row"><strong>Barracks Storage Stock:</strong></div>`;
                 for (let k in first.inventory) {
                     if (first.inventory[k] > 0) {
-                        detailsHtml += `<div class="stat-row"><span>${k}:</span><span>📦 ${first.inventory[k]}</span></div>`;
+                        detailsHtml += `<div class="stat-row"><span>${k}:</span><span>${getIconSVG("crate")} ${first.inventory[k]}</span></div>`;
                     }
                 }
             } else if (first.type === "mine") {
                 const stock = first.storedResources || 0;
                 detailsHtml += `
-                    <div class="stat-row"><span>ResourceType:</span><span>⛏️ ${(first.mineResourceType || "gold").toUpperCase()}</span></div>
-                    <div class="stat-row"><span>Mine Storage:</span><span>📦 ${stock} / 100</span></div>
+                    <div class="stat-row"><span>ResourceType:</span><span>${getIconSVG("pickaxe")} ${(first.mineResourceType || "gold").toUpperCase()}</span></div>
+                    <div class="stat-row"><span>Mine Storage:</span><span>${getIconSVG("crate")} ${stock} / 100</span></div>
                 `;
             } else if (["poleturner", "gruntshop", "blacksmith", "fletcher", "knightarms", "tailor", "armorer", "bakery", "brewery", "carpenter", "jeweler", "whitesmith"].includes(first.type)) {
                 const activeProd = WORKSHOP_PRODS[first.type][first.activeProductIdx || 0];
@@ -1465,7 +1418,7 @@ function updateSelectionHUD() {
                 detailsHtml += `<div class="stat-row"><span>Global Horses Used:</span><span>${stats.used} / ${stats.cap}</span></div>`;
             } else if (first.type === "woodcutter") {
                 const logs = first.logsCount || 0;
-                detailsHtml += `<div class=\"stat-row\"><span>Stored Logs:</span><span>\uD83E\uDEB5 ${logs}</span></div>`;
+                detailsHtml += `<div class=\"stat-row\"><span>Stored Logs:</span><span>${getIconSVG("wood")} ${logs}</span></div>`;
             } else if (first.type === "loadhouse") {
                 detailsHtml += `<div class="stat-row"><strong>Loadhouse Storage:</strong></div>`;
                 if (first.storage) {
@@ -1519,13 +1472,13 @@ function updateSelectionHUD() {
             if (first.isMarkedForRepair) {
                 detailsHtml += `
                     <div style="margin-top:10px;">
-                        <button class="wood-btn-gold" style="width:100%; padding:8px; background:#e65100; color:white; border-color:#5d4037; font-weight:bold;" onmousedown="unmarkStructureForRepair(entities.find(e => e.id === ${first.id})); updateSelectionHUD();">CANCEL REPAIR (🔨)</button>
+                        <button class="wood-btn-gold" style="width:100%; padding:8px; background:#e65100; color:white; border-color:#5d4037; font-weight:bold;" onmousedown="unmarkStructureForRepair(entities.find(e => e.id === ${first.id})); updateSelectionHUD();">CANCEL REPAIR (${getIconSVG("hammer")})</button>
                     </div>
                 `;
             } else {
                 detailsHtml += `
                     <div style="margin-top:10px;">
-                        <button class="wood-btn-gold" style="width:100%; padding:8px; background:#2e7d32; color:white; border-color:#5d4037; font-weight:bold;" onmousedown="markStructureForRepair(entities.find(e => e.id === ${first.id})); updateSelectionHUD();">MARK FOR REPAIR (🔨)</button>
+                        <button class="wood-btn-gold" style="width:100%; padding:8px; background:#2e7d32; color:white; border-color:#5d4037; font-weight:bold;" onmousedown="markStructureForRepair(entities.find(e => e.id === ${first.id})); updateSelectionHUD();">MARK FOR REPAIR (${getIconSVG("hammer")})</button>
                     </div>
                 `;
             }
@@ -1592,7 +1545,7 @@ function updateSelectionHUD() {
                     <div class="health-bar-text">Avg HP: ${avgHp} / ${avgMaxHp}</div>
                 </div>
                 <div style="margin-top: 10px;">
-                    <div class="stat-row"><span>Selected Units:</span><span>👥 ${selectedEntities.length}</span></div>
+                    <div class="stat-row"><span>Selected Units:</span><span>${getIconSVG("population")} ${selectedEntities.length}</span></div>
                 </div>
                 ${breakdownHtml}
                 ${disbandHtml}

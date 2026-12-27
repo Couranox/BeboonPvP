@@ -742,7 +742,7 @@ const PvpNetwork = (function() {
             const startBtn = document.getElementById("btn-pvp-start-match");
             if (startBtn) {
                 startBtn.disabled = false;
-                startBtn.innerText = "⚔️ Start PvP Match!";
+                startBtn.innerHTML = getIconSVG("swords_crossed") + " Start PvP Match!";
             }
             broadcastLobbyConfig();
         } else {

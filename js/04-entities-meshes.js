@@ -356,7 +356,7 @@ function _getSharedWallCrenSlopeGeo() {
 }
 
 const _workshopSignMaterials = {};
-function _getSharedWorkshopSignMaterial(typeKey, emoji) {
+function _getSharedWorkshopSignMaterial(typeKey, iconKey) {
     if (_workshopSignMaterials[typeKey]) return _workshopSignMaterials[typeKey];
     const canvas = document.createElement("canvas");
     canvas.width = 128;
@@ -368,12 +368,8 @@ function _getSharedWorkshopSignMaterial(typeKey, emoji) {
     ctx.strokeStyle = "#3e2723";
     ctx.lineWidth = 16;
     ctx.strokeRect(0, 0, 128, 128);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "80px 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(emoji, 64, 72);
     const tex = registerSharedGpuResource(new THREE.CanvasTexture(canvas));
+    drawIconToCanvas(ctx, iconKey, 22, 22, 84, 84, function() { tex.needsUpdate = true; });
     const mat = registerSharedGpuResource(new THREE.MeshStandardMaterial({ map: tex }));
     _workshopSignMaterials[typeKey] = mat;
     return mat;
@@ -1027,19 +1023,21 @@ function buildEntityMesh(entity) {
                 entity.lanternMaterials.push(lanternMat);
             });
         }
-        let emoji = "";
-        if (entity.type === "poleturner") emoji = "🎋";
-        else if (entity.type === "gruntshop") emoji = "🪓";
-        else if (entity.type === "blacksmith") emoji = "⚒️";
-        else if (entity.type === "fletcher") emoji = "🏹";
-        else if (entity.type === "knightarms") emoji = "⚜️";
-        else if (entity.type === "tailor") emoji = "🧵";
-        else if (entity.type === "armorer") emoji = "🥋";
-        else if (entity.type === "carpenter") emoji = "🪑";
-        else if (entity.type === "jeweler") emoji = "💎";
-        else if (entity.type === "whitesmith") emoji = "🍴";
-        if (emoji) {
-            const signMat = _getSharedWorkshopSignMaterial(entity.type, emoji);
+        const workshopIconMap = {
+            poleturner: "poleturner",
+            gruntshop: "axe",
+            blacksmith: "blacksmith",
+            fletcher: "bow",
+            knightarms: "knightarms",
+            tailor: "tailor",
+            armorer: "armorer",
+            carpenter: "furniture",
+            jeweler: "gem",
+            whitesmith: "fine_wares"
+        };
+        const signIconKey = workshopIconMap[entity.type];
+        if (signIconKey) {
+            const signMat = _getSharedWorkshopSignMaterial(entity.type, signIconKey);
             const sign = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.7, 0.7, 0.1), signMat);
             sign.position.set(0, 3.8, 0);
             const signPost = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.05, 0.05, 0.8, 4), getSharedMaterial(0x3e2723 ));

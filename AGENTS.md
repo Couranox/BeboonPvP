@@ -9,6 +9,7 @@
 All scripts load as classic `<script>` tags sharing the browser global lexical scope. `init()` is bootstrapped at the bottom of `js/13-walls-defenses.js` after every script has parsed. Any new module must be included in `index.html` **before** `js/13-walls-defenses.js` (or keep the bootstrap last).
 
 0. `js/00-rng.js` — Deterministic `cyrb128` + `sfc32` seeded PRNG (`GameRNG`) with separated streams (`terrain`, `deposits`, `forest`, `sim`, `names`, `vfx`), seed resolution, and state snapshot/checksum helpers.
+0b. `js/00b-icons.js` — Shared vector SVG icon registry, DOM `[data-icon]` hydration, SVG cursor data-URI helper, and 2D canvas icon renderer.
 1. `js/01-config.js` — `WEAPONS`, `ARMORS`, `BASE_STATS`, `BUILDING_TYPES`, `WORKSHOP_PRODS`, unit/siege costs, `window.onerror`, `startMusic()`, name generator, item emojis.
 2. `js/02-terrain-grid.js` — Spatial hash grids (`unitGrid`, `buildingGrid`, `spatialGrid`), global economy/selection/camera/wall/repair state, symmetric `MOUNTAINS`, `TERRAIN_HEIGHT_MAP`, `getTerrainHeight()`, `getFloorHeight()`.
 3. `js/03-init-world.js` — Menu/settings listeners, `init()`, `restartGame()`, `buildTerrain()`, deposit sparks, procedural trees, `createInitialBases()`.
