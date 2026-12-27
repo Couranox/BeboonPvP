@@ -1,20 +1,224 @@
-// --- SPATIAL HASH GRIDS ---
+// --- MAP MODES & DYNAMIC DIMENSIONS ---
+const MAP_MODES = {
+    standard: {
+        id: "standard",
+        codePrefix: "STD",
+        label: "Standard (300×300)",
+        width: 300,
+        height: 300,
+        redKeep: { x: -80, z: -40 },
+        blueKeep: { x: 80, z: 40 },
+        mountainSpanX: 220,
+        mountainSpanZ: 220,
+        mountainMinR: 15,
+        mountainMaxR: 25,
+        mountainMinH: 10,
+        mountainMaxH: 16,
+        depositSpanX: 220,
+        depositSpanZ: 220,
+        forestHalfX: 120,
+        forestHalfZ: 120,
+        terrainSegX: 100,
+        terrainSegZ: 100,
+        textureRepeatX: 15,
+        textureRepeatZ: 15,
+        minimapWidth: 220,
+        minimapHeight: 220
+    },
+    lane: {
+        id: "lane",
+        codePrefix: "LANE",
+        label: "Long Corridor (500×100)",
+        width: 500,
+        height: 100,
+        redKeep: { x: -200, z: 0 },
+        blueKeep: { x: 200, z: 0 },
+        mountainSpanX: 340,
+        mountainSpanZ: 76,
+        mountainMinR: 10,
+        mountainMaxR: 16,
+        mountainMinH: 9,
+        mountainMaxH: 14,
+        depositSpanX: 360,
+        depositSpanZ: 76,
+        forestHalfX: 230,
+        forestHalfZ: 42,
+        terrainSegX: 166,
+        terrainSegZ: 34,
+        textureRepeatX: 25,
+        textureRepeatZ: 5,
+        minimapWidth: 320,
+        minimapHeight: 64
+    }
+};
+window.MAP_MODES = MAP_MODES;
+
+function buildCustomMapConfig(spec) {
+    const s = (typeof sanitizeCustomMapSpec === "function")
+        ? sanitizeCustomMapSpec(spec)
+        : { width: 300, height: 300, redKeepX: -80, redKeepZ: -40 };
+    const W = s.width;
+    const H = s.height;
+    const minDim = Math.min(W, H);
+    const mmScale = Math.min(320 / W, 220 / H);
+    return {
+        id: "custom",
+        codePrefix: "CUSTOM",
+        label: `Custom (${W}×${H})`,
+        width: W,
+        height: H,
+        redKeep: { x: s.redKeepX, z: s.redKeepZ },
+        blueKeep: { x: s.redKeepX === 0 ? 0 : -s.redKeepX, z: s.redKeepZ === 0 ? 0 : -s.redKeepZ },
+        mountainSpanX: Math.max(20, W - Math.min(120, Math.round(W * 0.28))),
+        mountainSpanZ: Math.max(20, H - Math.min(120, Math.round(H * 0.28))),
+        mountainMinR: Math.max(8, Math.min(15, Math.round(minDim * 0.10))),
+        mountainMaxR: Math.max(12, Math.min(25, Math.round(minDim * 0.16))),
+        mountainMinH: minDim <= 140 ? 9 : 10,
+        mountainMaxH: minDim <= 140 ? 14 : 16,
+        depositSpanX: Math.max(24, W - 28),
+        depositSpanZ: Math.max(24, H - 28),
+        forestHalfX: Math.max(20, (W / 2) - 16),
+        forestHalfZ: Math.max(20, (H / 2) - 16),
+        terrainSegX: Math.max(24, Math.min(200, Math.round(W / 3))),
+        terrainSegZ: Math.max(24, Math.min(200, Math.round(H / 3))),
+        textureRepeatX: Math.max(4, Math.round(W / 20)),
+        textureRepeatZ: Math.max(4, Math.round(H / 20)),
+        minimapWidth: Math.max(56, Math.round(W * mmScale)),
+        minimapHeight: Math.max(56, Math.round(H * mmScale))
+    };
+}
+window.buildCustomMapConfig = buildCustomMapConfig;
+
+const _initCustomRaw = (typeof window !== "undefined" && window.__INITIAL_CUSTOM_MAP)
+    ? window.__INITIAL_CUSTOM_MAP
+    : { width: 300, height: 300, redKeepX: -80, redKeepZ: -40 };
+const _initCustomSpec = (typeof sanitizeCustomMapSpec === "function")
+    ? sanitizeCustomMapSpec(_initCustomRaw)
+    : _initCustomRaw;
+if (typeof window !== "undefined") {
+    window.__currentCustomMapSpec = _initCustomSpec;
+}
+MAP_MODES.custom = buildCustomMapConfig(_initCustomSpec);
+
 const SPATIAL_CELL_SIZE = 10;
-const SPATIAL_WIDTH = Math.ceil(300 / SPATIAL_CELL_SIZE);
-const SPATIAL_HEIGHT = Math.ceil(300 / SPATIAL_CELL_SIZE);
-const unitGrid = new Array(SPATIAL_WIDTH * SPATIAL_HEIGHT).fill(null).map(() => []);
-const buildingGrid = new Array(SPATIAL_WIDTH * SPATIAL_HEIGHT).fill(null).map(() => []);
-const spatialGrid = new Array(SPATIAL_WIDTH * SPATIAL_HEIGHT).fill(null).map(() => []); // Used for trees and other static non-building objects
+let currentMapMode = (typeof window !== "undefined" && window.__INITIAL_MAP_MODE && MAP_MODES[window.__INITIAL_MAP_MODE])
+    ? window.__INITIAL_MAP_MODE
+    : "standard";
+let MAP_WIDTH = MAP_MODES[currentMapMode].width;
+let MAP_HEIGHT = MAP_MODES[currentMapMode].height;
+let MAP_HALF_W = MAP_WIDTH / 2;
+let MAP_HALF_H = MAP_HEIGHT / 2;
+let MAP_MAX_X = MAP_WIDTH - 1;
+let MAP_MAX_Z = MAP_HEIGHT - 1;
+let MAP_CELLS = MAP_WIDTH * MAP_HEIGHT;
+let MAP_SAT_STRIDE = MAP_WIDTH + 1;
+let SPATIAL_WIDTH = Math.ceil(MAP_WIDTH / SPATIAL_CELL_SIZE);
+let SPATIAL_HEIGHT = Math.ceil(MAP_HEIGHT / SPATIAL_CELL_SIZE);
+
+function getMapModeConfig(modeId) {
+    const key = modeId || currentMapMode;
+    return MAP_MODES[key] || MAP_MODES.standard;
+}
+window.getMapModeConfig = getMapModeConfig;
+
+// --- SPATIAL HASH GRIDS ---
+let unitGrid = [];
+let buildingGrid = [];
+let spatialGrid = []; // Used for trees and other static non-building objects
+let floorTileGrid = [];
+let crenBlockerGrid = [];
+let unitCellFactionMask = new Uint8Array(0);
+let buildingCellFactionMask = new Uint8Array(0);
+let TERRAIN_HEIGHT_MAP = new Float32Array(0);
 let buildingGridDirty = true; // Flag to rebuild buildingGrid when static objects change
+
+function reallocateTerrainAndSpatialGrids() {
+    const spatialCount = SPATIAL_WIDTH * SPATIAL_HEIGHT;
+    unitGrid = new Array(spatialCount);
+    buildingGrid = new Array(spatialCount);
+    spatialGrid = new Array(spatialCount);
+    for (let i = 0; i < spatialCount; i++) {
+        unitGrid[i] = [];
+        buildingGrid[i] = [];
+        spatialGrid[i] = [];
+    }
+    floorTileGrid = new Array(MAP_CELLS);
+    for (let i = 0; i < MAP_CELLS; i++) {
+        floorTileGrid[i] = [];
+    }
+    crenBlockerGrid = new Array(MAP_CELLS).fill(null);
+    unitCellFactionMask = new Uint8Array(spatialCount);
+    buildingCellFactionMask = new Uint8Array(spatialCount);
+    TERRAIN_HEIGHT_MAP = new Float32Array(MAP_CELLS);
+    buildingGridDirty = true;
+}
+reallocateTerrainAndSpatialGrids();
+
+function syncMinimapCanvasSize() {
+    if (typeof document === "undefined") return;
+    const minimapCanvas = document.getElementById("minimap");
+    if (!minimapCanvas) return;
+    const cfg = getMapModeConfig();
+    if (minimapCanvas.width !== cfg.minimapWidth || minimapCanvas.height !== cfg.minimapHeight) {
+        minimapCanvas.width = cfg.minimapWidth;
+        minimapCanvas.height = cfg.minimapHeight;
+    }
+    minimapCanvas.style.width = cfg.minimapWidth + "px";
+    minimapCanvas.style.height = cfg.minimapHeight + "px";
+}
+window.syncMinimapCanvasSize = syncMinimapCanvasSize;
+
+function setMapMode(modeId, customSpec) {
+    const normalized = (typeof normalizeMapMode === "function")
+        ? normalizeMapMode(modeId)
+        : (MAP_MODES[modeId] ? modeId : "standard");
+    if (normalized === "custom") {
+        const sanitized = (typeof sanitizeCustomMapSpec === "function")
+            ? sanitizeCustomMapSpec(customSpec || (typeof window !== "undefined" ? window.__currentCustomMapSpec : null))
+            : (customSpec || { width: 300, height: 300, redKeepX: -80, redKeepZ: -40 });
+        if (typeof window !== "undefined") {
+            window.__currentCustomMapSpec = sanitized;
+        }
+        MAP_MODES.custom = buildCustomMapConfig(sanitized);
+    }
+    const cfg = MAP_MODES[normalized] || MAP_MODES.standard;
+    currentMapMode = cfg.id;
+    window.currentMapMode = currentMapMode;
+    MAP_WIDTH = cfg.width;
+    MAP_HEIGHT = cfg.height;
+    MAP_HALF_W = MAP_WIDTH / 2;
+    MAP_HALF_H = MAP_HEIGHT / 2;
+    MAP_MAX_X = MAP_WIDTH - 1;
+    MAP_MAX_Z = MAP_HEIGHT - 1;
+    MAP_CELLS = MAP_WIDTH * MAP_HEIGHT;
+    MAP_SAT_STRIDE = MAP_WIDTH + 1;
+    SPATIAL_WIDTH = Math.ceil(MAP_WIDTH / SPATIAL_CELL_SIZE);
+    SPATIAL_HEIGHT = Math.ceil(MAP_HEIGHT / SPATIAL_CELL_SIZE);
+
+    reallocateTerrainAndSpatialGrids();
+    if (typeof reallocatePathfindingGrids === "function") reallocatePathfindingGrids();
+    if (typeof window.reallocateWallConstructionGrids === "function") window.reallocateWallConstructionGrids();
+    syncMinimapCanvasSize();
+    window.minimapTerrainDirty = true;
+    window.minimapBgDirty = true;
+    buildingGridDirty = true;
+    if (typeof needsPathGridUpdate !== "undefined") needsPathGridUpdate = true;
+    if (typeof needsRegionGridUpdate !== "undefined") needsRegionGridUpdate = true;
+    return cfg;
+}
+window.currentMapMode = currentMapMode;
+window.setMapMode = setMapMode;
+
 function getSpatialCell(x, z) {
-    const cx = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((x + 150) / SPATIAL_CELL_SIZE)));
-    const cz = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((z + 150) / SPATIAL_CELL_SIZE)));
+    const cx = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((x + MAP_HALF_W) / SPATIAL_CELL_SIZE)));
+    const cz = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((z + MAP_HALF_H) / SPATIAL_CELL_SIZE)));
     return cz * SPATIAL_WIDTH + cx;
 }
 function clearUnitGrid() {
     for (let i = 0; i < unitGrid.length; i++) {
         unitGrid[i].length = 0;
     }
+    unitCellFactionMask.fill(0);
 }
 function rebuildBuildingGrid() {
     for (let i = 0; i < buildingGrid.length; i++) {
@@ -23,37 +227,205 @@ function rebuildBuildingGrid() {
     for (let i = 0; i < spatialGrid.length; i++) {
         spatialGrid[i].length = 0;
     }
-    entities.forEach(e => {
-        if (e.isDead || e.state === "dead") return;
+    for (let i = 0; i < floorTileGrid.length; i++) {
+        if (floorTileGrid[i].length > 0) floorTileGrid[i].length = 0;
+    }
+    crenBlockerGrid.fill(null);
+    buildingCellFactionMask.fill(0);
+    for (let ei = 0; ei < entities.length; ei++) {
+        const e = entities[ei];
+        if (e.isDead || e.state === "dead") continue;
         if (e.type === "wall_column" || e.type === "gatehouse" || e.type === "keep" || e.type === "tower" || e.type === "tower_tile" || e.type === "wall_ramp" ||
            (e.baseSpeed === 0 && e.type !== "tree" && e.type !== "iron" && e.type !== "stone" && e.type !== "gold")) {
             // Buildings can span multiple cells. Add them to all cells they intersect.
             const hw = (e.dimX !== undefined ? e.dimX : (e.radius ? e.radius * 2 : 1)) / 2;
             const hd = (e.dimZ !== undefined ? e.dimZ : (e.radius ? e.radius * 2 : 1)) / 2;
-            const minCellX = Math.max(0, Math.floor((e.x - hw - 1.0 + 150) / SPATIAL_CELL_SIZE));
-            const maxCellX = Math.min(SPATIAL_WIDTH - 1, Math.floor((e.x + hw + 1.0 + 150) / SPATIAL_CELL_SIZE));
-            const minCellZ = Math.max(0, Math.floor((e.z - hd - 1.0 + 150) / SPATIAL_CELL_SIZE));
-            const maxCellZ = Math.min(SPATIAL_HEIGHT - 1, Math.floor((e.z + hd + 1.0 + 150) / SPATIAL_CELL_SIZE));
+            const fBit = e.faction === "red" ? 1 : (e.faction === "blue" ? 2 : (e.faction && e.faction !== "neutral" ? 4 : 0));
+            const minCellX = Math.max(0, Math.floor((e.x - hw - 1.0 + MAP_HALF_W) / SPATIAL_CELL_SIZE));
+            const maxCellX = Math.min(SPATIAL_WIDTH - 1, Math.floor((e.x + hw + 1.0 + MAP_HALF_W) / SPATIAL_CELL_SIZE));
+            const minCellZ = Math.max(0, Math.floor((e.z - hd - 1.0 + MAP_HALF_H) / SPATIAL_CELL_SIZE));
+            const maxCellZ = Math.min(SPATIAL_HEIGHT - 1, Math.floor((e.z + hd + 1.0 + MAP_HALF_H) / SPATIAL_CELL_SIZE));
             for (let cz = minCellZ; cz <= maxCellZ; cz++) {
+                const rowOff = cz * SPATIAL_WIDTH;
                 for (let cx = minCellX; cx <= maxCellX; cx++) {
-                    buildingGrid[cz * SPATIAL_WIDTH + cx].push(e);
+                    const cIdx = rowOff + cx;
+                    buildingGrid[cIdx].push(e);
+                    if (fBit) buildingCellFactionMask[cIdx] |= fBit;
+                }
+            }
+            // Populate per-1x1-tile candidate list for getFloorHeight() preserving exact entities order
+            if (e.type === "keep") {
+                const minTX = Math.max(0, Math.floor(e.x - 3.5 + MAP_HALF_W));
+                const maxTX = Math.min(MAP_MAX_X, Math.floor(e.x + 3.5 + MAP_HALF_W));
+                const minTZ = Math.max(0, Math.floor(e.z - 3.5 + MAP_HALF_H));
+                const maxTZ = Math.min(MAP_MAX_Z, Math.floor(e.z + 3.5 + MAP_HALF_H));
+                for (let tz = minTZ; tz <= maxTZ; tz++) {
+                    const rOff = tz * MAP_WIDTH;
+                    for (let tx = minTX; tx <= maxTX; tx++) {
+                        floorTileGrid[rOff + tx].push(e);
+                    }
+                }
+            } else if (e.type !== "farm" && e.type !== "mine" && e.type !== "tower") {
+                const minTX = Math.max(0, Math.floor(e.x - hw - 1.0 + MAP_HALF_W));
+                const maxTX = Math.min(MAP_MAX_X, Math.floor(e.x + hw + 1.0 + MAP_HALF_W));
+                const minTZ = Math.max(0, Math.floor(e.z - hd - 1.0 + MAP_HALF_H));
+                const maxTZ = Math.min(MAP_MAX_Z, Math.floor(e.z + hd + 1.0 + MAP_HALF_H));
+                for (let tz = minTZ; tz <= maxTZ; tz++) {
+                    const rOff = tz * MAP_WIDTH;
+                    for (let tx = minTX; tx <= maxTX; tx++) {
+                        floorTileGrid[rOff + tx].push(e);
+                    }
+                }
+            }
+            if (e.type === "wall_column" && e.isCrenulated) {
+                const rx = e.x + MAP_HALF_W;
+                const rz = e.z + MAP_HALF_H;
+                if (rx >= 0 && rx < MAP_WIDTH && rz >= 0 && rz < MAP_HEIGHT && (rx | 0) === rx && (rz | 0) === rz) {
+                    const cIdx = rz * MAP_WIDTH + rx;
+                    if (crenBlockerGrid[cIdx] === null) crenBlockerGrid[cIdx] = e;
+                }
+            } else if (e.type === "tower" && e.footprint) {
+                if (!e._crenTileSet || e._crenTileMapW !== MAP_WIDTH || e._crenTileMapH !== MAP_HEIGHT) {
+                    const set = new Set();
+                    for (let fi = 0; fi < e.footprint.length; fi++) {
+                        if (e.footprint[fi].isCren) {
+                            set.add((e.footprint[fi].z + MAP_HALF_H) * MAP_WIDTH + (e.footprint[fi].x + MAP_HALF_W));
+                        }
+                    }
+                    e._crenTileSet = set;
+                    e._crenTileMapW = MAP_WIDTH;
+                    e._crenTileMapH = MAP_HEIGHT;
+                }
+                for (let fi = 0; fi < e.footprint.length; fi++) {
+                    const fp = e.footprint[fi];
+                    if (fp.isCren) {
+                        const rx = fp.x + MAP_HALF_W;
+                        const rz = fp.z + MAP_HALF_H;
+                        if (rx >= 0 && rx < MAP_WIDTH && rz >= 0 && rz < MAP_HEIGHT) {
+                            const cIdx = rz * MAP_WIDTH + rx;
+                            if (crenBlockerGrid[cIdx] === null) crenBlockerGrid[cIdx] = e;
+                        }
+                    }
                 }
             }
         } else if (e.type === "tree") {
-            const minCellX = Math.max(0, Math.floor((e.x - 1.0 + 150) / SPATIAL_CELL_SIZE));
-            const maxCellX = Math.min(SPATIAL_WIDTH - 1, Math.floor((e.x + 1.0 + 150) / SPATIAL_CELL_SIZE));
-            const minCellZ = Math.max(0, Math.floor((e.z - 1.0 + 150) / SPATIAL_CELL_SIZE));
-            const maxCellZ = Math.min(SPATIAL_HEIGHT - 1, Math.floor((e.z + 1.0 + 150) / SPATIAL_CELL_SIZE));
+            const minCellX = Math.max(0, Math.floor((e.x - 1.0 + MAP_HALF_W) / SPATIAL_CELL_SIZE));
+            const maxCellX = Math.min(SPATIAL_WIDTH - 1, Math.floor((e.x + 1.0 + MAP_HALF_W) / SPATIAL_CELL_SIZE));
+            const minCellZ = Math.max(0, Math.floor((e.z - 1.0 + MAP_HALF_H) / SPATIAL_CELL_SIZE));
+            const maxCellZ = Math.min(SPATIAL_HEIGHT - 1, Math.floor((e.z + 1.0 + MAP_HALF_H) / SPATIAL_CELL_SIZE));
             for (let cz = minCellZ; cz <= maxCellZ; cz++) {
                 for (let cx = minCellX; cx <= maxCellX; cx++) {
                     spatialGrid[cz * SPATIAL_WIDTH + cx].push(e);
                 }
             }
         }
-    });
+    }
     buildingGridDirty = false;
+    window.__raycastStructuresDirty = true;
+    window.__buildingGridVersion = (window.__buildingGridVersion || 0) + 1;
 }
 let nextEntityId = 1;
+window.__sharedGpuResources = new WeakSet();
+function registerSharedGpuResource(res) {
+    if (res && typeof res === "object") {
+        window.__sharedGpuResources.add(res);
+    }
+    return res;
+}
+window.registerSharedGpuResource = registerSharedGpuResource;
+
+// Store runtime object/entity references on Three.js userData as non-enumerable properties
+// so Object3D.clone()/copy() (which runs JSON.stringify(source.userData)) never hits
+// circular entity<->mesh references or triggers infinite Object3D.toJSON() recursion.
+function setMeshUserDataRef(obj, key, value) {
+    if (!obj) return;
+    if (!obj.userData) obj.userData = {};
+    Object.defineProperty(obj.userData, key, {
+        value: value,
+        writable: true,
+        configurable: true,
+        enumerable: false
+    });
+}
+window.setMeshUserDataRef = setMeshUserDataRef;
+
+const entityById = new Map();
+window.entityById = entityById;
+function getEntityById(id) {
+    if (id === undefined || id === null) return null;
+    if (entities.length === 0 && entityById.size > 0) entityById.clear();
+    const hit = entityById.get(id);
+    if (hit !== undefined) return hit;
+    for (let i = 0; i < entities.length; i++) {
+        if (entities[i].id === id) {
+            entityById.set(id, entities[i]);
+            return entities[i];
+        }
+    }
+    return null;
+}
+window.getEntityById = getEntityById;
+
+function sumObjectValues(obj) {
+    if (!obj) return 0;
+    let total = 0;
+    for (let k in obj) {
+        total += (obj[k] || 0);
+    }
+    return total;
+}
+window.sumObjectValues = sumObjectValues;
+
+window.__pathGridVersion = 0;
+window.__regionGridVersion = 0;
+window.__pendingStaticEntities = [];
+window.__raycastStructureMeshes = [];
+window.__raycastStructuresDirty = true;
+
+function enqueuePendingStaticEntity(ent) {
+    if (!ent || ent.isDead || ent.state === "dead") return;
+    if (ent.baseSpeed === 0 && ent.type !== "projectile" && !ent._staticQueued) {
+        ent._staticQueued = true;
+        window.__pendingStaticEntities.push(ent);
+    }
+}
+window.enqueuePendingStaticEntity = enqueuePendingStaticEntity;
+
+function resetPerformanceCaches() {
+    entityById.clear();
+    window.__unitGridPopulated = false;
+    window.__pendingStaticEntities.length = 0;
+    window.__raycastStructureMeshes.length = 0;
+    window.__raycastStructuresDirty = true;
+    window.__pathGridVersion = 0;
+    window.__regionGridVersion = 0;
+    window.minimapTerrainDirty = true;
+    window.minimapBgDirty = true;
+    if (window.__activeSiegeTowers) window.__activeSiegeTowers.length = 0;
+    if (typeof activeSiegeTowerCells !== "undefined") activeSiegeTowerCells.clear();
+    if (typeof window.releaseAllPooledProjectiles === "function") window.releaseAllPooledProjectiles();
+    if (typeof window.resetParticlePools === "function") window.resetParticlePools();
+    if (window.__gameStateCache) {
+        window.__gameStateCache._tick = -1;
+        window.__gameStateCache.redKeep = null;
+        window.__gameStateCache.blueKeep = null;
+        window.__gameStateCache.redHouses.length = 0;
+        window.__gameStateCache.blueHouses.length = 0;
+        window.__gameStateCache.redBarracks.length = 0;
+        window.__gameStateCache.blueBarracks.length = 0;
+        window.__gameStateCache.stables.length = 0;
+        window.__gameStateCache.plannedBuildings.length = 0;
+        window.__gameStateCache.trees.length = 0;
+        if (window.__gameStateCache.econBuildings) window.__gameStateCache.econBuildings.length = 0;
+        if (window.__gameStateCache.loadhouses) window.__gameStateCache.loadhouses.length = 0;
+        if (window.__gameStateCache.healthbarBuildings) window.__gameStateCache.healthbarBuildings.length = 0;
+        if (window.__gameStateCache.dropoffs) { window.__gameStateCache.dropoffs.red.length = 0; window.__gameStateCache.dropoffs.blue.length = 0; }
+        if (window.__gameStateCache.militaryDropoffs) { window.__gameStateCache.militaryDropoffs.red.length = 0; window.__gameStateCache.militaryDropoffs.blue.length = 0; }
+        if (window.__gameStateCache.allBarracks) { window.__gameStateCache.allBarracks.red.length = 0; window.__gameStateCache.allBarracks.blue.length = 0; }
+        if (window.__gameStateCache.markedForRepair) { window.__gameStateCache.markedForRepair.red.length = 0; window.__gameStateCache.markedForRepair.blue.length = 0; }
+    }
+}
+window.resetPerformanceCaches = resetPerformanceCaches;
 // Resource Deposits on Map
 const resourceDeposits = [];
 // Local Viewer Faction & Per-Faction Economy State ("red" vs "blue")
@@ -76,7 +448,8 @@ function createResourceBucket(preset) {
         premium_food: 0,
         brew: 0,
         furniture: 0,
-        gem: 0
+        gem: 0,
+        fine_wares: 0
     };
     if (preset && typeof preset === "object") {
         for (let k in base) {
@@ -137,13 +510,126 @@ function syncLocalFactionAliases() {
     }
 }
 
+let _sharedHiddenHitboxMat = null;
+function getSharedHiddenHitboxMaterial() {
+    if (!_sharedHiddenHitboxMat) {
+        _sharedHiddenHitboxMat = registerSharedGpuResource(new THREE.MeshBasicMaterial({ visible: false }));
+    }
+    return _sharedHiddenHitboxMat;
+}
+window.getSharedHiddenHitboxMaterial = getSharedHiddenHitboxMaterial;
+
+function mergeStaticGeometries(parts) {
+    if (!parts || parts.length === 0) return null;
+    const bakedParts = [];
+    let totalVerts = 0;
+    const tmpMat4 = new THREE.Matrix4();
+    const tmpNormMat3 = new THREE.Matrix3();
+    const tmpVec = new THREE.Vector3();
+    const tmpEuler = new THREE.Euler();
+    const tmpQuat = new THREE.Quaternion();
+    const tmpScale = new THREE.Vector3();
+    const tmpPos = new THREE.Vector3();
+    const tmpColor = new THREE.Color();
+
+    for (let i = 0; i < parts.length; i++) {
+        const part = parts[i];
+        if (!part || !part.geometry) continue;
+        const srcGeo = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry;
+        if (!srcGeo.attributes.normal) {
+            if (part.geometry.index) {
+                srcGeo.computeVertexNormals();
+            } else {
+                const cloneGeo = srcGeo.clone();
+                cloneGeo.computeVertexNormals();
+                // only needed if original didn't have normals
+                part._tmpNormGeo = cloneGeo;
+            }
+        }
+        const geo = part._tmpNormGeo || srcGeo;
+        const posAttr = geo.attributes.position;
+        if (!posAttr || posAttr.count === 0) {
+            if (part.geometry.index) srcGeo.dispose();
+            if (part._tmpNormGeo) { part._tmpNormGeo.dispose(); part._tmpNormGeo = null; }
+            continue;
+        }
+        if (part.matrix) {
+            tmpMat4.copy(part.matrix);
+        } else {
+            if (part.position) tmpPos.set(part.position[0] || 0, part.position[1] || 0, part.position[2] || 0);
+            else tmpPos.set(0, 0, 0);
+            if (part.rotation) tmpEuler.set(part.rotation[0] || 0, part.rotation[1] || 0, part.rotation[2] || 0);
+            else tmpEuler.set(0, 0, 0);
+            tmpQuat.setFromEuler(tmpEuler);
+            if (part.scale) tmpScale.set(part.scale[0] !== undefined ? part.scale[0] : 1, part.scale[1] !== undefined ? part.scale[1] : 1, part.scale[2] !== undefined ? part.scale[2] : 1);
+            else tmpScale.set(1, 1, 1);
+            tmpMat4.compose(tmpPos, tmpQuat, tmpScale);
+        }
+        tmpNormMat3.getNormalMatrix(tmpMat4);
+        tmpColor.setHex(part.color !== undefined ? part.color : 0xffffff);
+        bakedParts.push({
+            geo,
+            disposeTemp: !!(part.geometry.index || part._tmpNormGeo),
+            mat4: tmpMat4.clone(),
+            normMat3: tmpNormMat3.clone(),
+            r: tmpColor.r,
+            g: tmpColor.g,
+            b: tmpColor.b
+        });
+        part._tmpNormGeo = null;
+        totalVerts += posAttr.count;
+    }
+
+    if (totalVerts === 0) return null;
+    const positions = new Float32Array(totalVerts * 3);
+    const normals = new Float32Array(totalVerts * 3);
+    const colors = new Float32Array(totalVerts * 3);
+    let offset = 0;
+    for (let i = 0; i < bakedParts.length; i++) {
+        const bp = bakedParts[i];
+        const pAttr = bp.geo.attributes.position;
+        const nAttr = bp.geo.attributes.normal;
+        const count = pAttr.count;
+        for (let v = 0; v < count; v++) {
+            tmpVec.fromBufferAttribute(pAttr, v).applyMatrix4(bp.mat4);
+            const idx3 = (offset + v) * 3;
+            positions[idx3] = tmpVec.x;
+            positions[idx3 + 1] = tmpVec.y;
+            positions[idx3 + 2] = tmpVec.z;
+            if (nAttr) {
+                tmpVec.fromBufferAttribute(nAttr, v).applyMatrix3(bp.normMat3).normalize();
+                normals[idx3] = tmpVec.x;
+                normals[idx3 + 1] = tmpVec.y;
+                normals[idx3 + 2] = tmpVec.z;
+            } else {
+                normals[idx3] = 0;
+                normals[idx3 + 1] = 1;
+                normals[idx3 + 2] = 0;
+            }
+            colors[idx3] = bp.r;
+            colors[idx3 + 1] = bp.g;
+            colors[idx3 + 2] = bp.b;
+        }
+        offset += count;
+        if (bp.disposeTemp) bp.geo.dispose();
+    }
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    merged.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+    merged.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    return registerSharedGpuResource(merged);
+}
+window.mergeStaticGeometries = mergeStaticGeometries;
+
 function setLocalFaction(faction) {
     localFaction = (faction === "blue") ? "blue" : "red";
     syncLocalFactionAliases();
     if (typeof entities !== "undefined") {
+        const allyMat = _getSharedSelRingMat(true);
+        const enemyMat = _getSharedSelRingMat(false);
         entities.forEach(ent => {
-            if (ent && ent.selectionRing && ent.selectionRing.material) {
-                ent.selectionRing.material.color.setHex(ent.faction === localFaction ? 0x00ff00 : 0xff0000);
+            if (ent && ent.selectionRing) {
+                ent.selectionRing.material = (ent.faction === localFaction ? allyMat : enemyMat);
             }
         });
     }
@@ -265,6 +751,8 @@ function getSharedRepairMarkerMaterial() {
         ctx.fillText("🔨", 32, 35);
         const texture = new THREE.CanvasTexture(canvas);
         repairMarkerMaterial = new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true });
+        registerSharedGpuResource(texture);
+        registerSharedGpuResource(repairMarkerMaterial);
     }
     return repairMarkerMaterial;
 }
@@ -272,10 +760,26 @@ function getSharedRepairMarkerMaterial() {
 function getParentTowerIfTile(ent) {
     if (!ent || ent.type !== "tower_tile") return ent;
     if (ent.parentId) {
-        const pt = entities.find(e => e.id === ent.parentId);
+        const pt = getEntityById(ent.parentId);
         if (pt) return pt;
     }
     return entities.find(e => e.type === "tower" && ((e.childTiles && e.childTiles.includes(ent.id)) || Math.hypot(e.x - ent.x, e.z - ent.z) <= (e.radius || 2.0))) || ent;
+}
+
+let _sharedSelRingGeo = null;
+let _sharedSelRingAllyMat = null;
+let _sharedSelRingEnemyMat = null;
+function _getSharedSelRingMat(isAlly) {
+    if (isAlly) {
+        if (!_sharedSelRingAllyMat) {
+            _sharedSelRingAllyMat = registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0x00ff00, side: THREE.DoubleSide }));
+        }
+        return _sharedSelRingAllyMat;
+    }
+    if (!_sharedSelRingEnemyMat) {
+        _sharedSelRingEnemyMat = registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0xff0000, side: THREE.DoubleSide }));
+    }
+    return _sharedSelRingEnemyMat;
 }
 
 function ensureSelectionRing(entity) {
@@ -285,14 +789,16 @@ function ensureSelectionRing(entity) {
     const r = entity.type === "tower"
         ? Math.max(1.0, ((entity.dimX || (entity.radius ? entity.radius * 2 + 1 : 3)) / 2.0) + 0.3)
         : (entity.radius || 0.5);
-    const ringGeo = new THREE.RingGeometry(r * 1.15, r * 1.3, 24);
-    ringGeo.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({
-        color: entity.faction === localFaction ? 0x00ff00 : 0xff0000,
-        side: THREE.DoubleSide,
-        visible: selectedEntities.includes(entity)
-    });
-    entity.selectionRing = new THREE.Mesh(ringGeo, ringMat);
+    if (!_sharedSelRingGeo) {
+        _sharedSelRingGeo = new THREE.RingGeometry(1.15, 1.3, 16);
+        _sharedSelRingGeo.rotateX(-Math.PI / 2);
+        registerSharedGpuResource(_sharedSelRingGeo);
+    }
+    const ringMat = _getSharedSelRingMat(entity.faction === localFaction);
+    entity.selectionRing = new THREE.Mesh(_sharedSelRingGeo, ringMat);
+    entity.selectionRing.scale.set(r, 1, r);
+    entity.selectionRing.visible = selectedEntities.includes(entity);
+    entity.selectionRing.raycast = typeof _noopRaycast === "function" ? _noopRaycast : function() {};
     entity.selectionRing.position.y = 0.05;
     entity.mesh.add(entity.selectionRing);
 }
@@ -313,6 +819,10 @@ function markStructureForRepair(ent) {
     ent = getParentTowerIfTile(ent);
     if (!canStructureBeRepaired(ent)) return;
     ent.isMarkedForRepair = true;
+    if (window.__gameStateCache && window.__gameStateCache.markedForRepair && (ent.faction === "red" || ent.faction === "blue")) {
+        const arr = window.__gameStateCache.markedForRepair[ent.faction];
+        if (arr && !arr.includes(ent)) arr.push(ent);
+    }
     if (!ent.repairMarker && typeof scene !== "undefined" && scene) {
         const sprite = new THREE.Sprite(getSharedRepairMarkerMaterial());
         sprite.renderOrder = 999;
@@ -369,40 +879,67 @@ window.clearAllBlueprintsAndRepairs = function(faction) {
 
 // --- TERRAIN HEIGHT FUNCTION (2.5D) ---
 const MOUNTAINS = [];
-const TERRAIN_HEIGHT_MAP = new Float32Array(300 * 300);
 function generateTerrainHeightMap() {
+    const cfg = getMapModeConfig();
     GameRNG.resetStream("terrain");
     MOUNTAINS.length = 0;
+    let attempts = 0;
     for (let i = 0; i < 3; i++) {
-        let mx = GameRNG.terrain.centered(220);
-        let mz = GameRNG.terrain.centered(220);
-        if (Math.hypot(mx - (-80), mz - (-40)) < 40 || Math.hypot(mx - 80, mz - 40) < 40) {
+        attempts++;
+        let mx = GameRNG.terrain.centered(cfg.mountainSpanX);
+        let mz = GameRNG.terrain.centered(cfg.mountainSpanZ);
+        if (attempts < 200 && (
+            Math.hypot(mx - cfg.redKeep.x, mz - cfg.redKeep.z) < 40 ||
+            Math.hypot(mx - cfg.blueKeep.x, mz - cfg.blueKeep.z) < 40
+        )) {
             i--; continue;
         }
-        const height = GameRNG.terrain.range(10, 16);
-        const radius = GameRNG.terrain.range(15, 25);
+        const height = GameRNG.terrain.range(cfg.mountainMinH, cfg.mountainMaxH);
+        const radius = GameRNG.terrain.range(cfg.mountainMinR, cfg.mountainMaxR);
         MOUNTAINS.push({ x: mx, z: mz, h: height, r: radius });
         MOUNTAINS.push({ x: -mx, z: -mz, h: height, r: radius });
     }
-    for (let x = 0; x < 300; x++) {
-        for (let z = 0; z < 300; z++) {
-            const cx = x - 150;
-            const cz = z - 150;
+    for (let x = 0; x < MAP_WIDTH; x++) {
+        for (let z = 0; z < MAP_HEIGHT; z++) {
+            const cx = x - MAP_HALF_W;
+            const cz = z - MAP_HALF_H;
             let noise = Math.sin(cx * 0.04) * Math.sin(cz * 0.04) * 2.0 + Math.cos(cx * 0.08) * 0.5;
             for (let i = 0; i < MOUNTAINS.length; i++) {
                 const m = MOUNTAINS[i];
                 const distSq = (cx - m.x)*(cx - m.x) + (cz - m.z)*(cz - m.z);
                 noise += m.h * Math.exp(-distSq / (m.r * m.r));
             }
-            TERRAIN_HEIGHT_MAP[z * 300 + x] = noise;
+            TERRAIN_HEIGHT_MAP[z * MAP_WIDTH + x] = noise;
         }
     }
+    let maxGrad = 0;
+    for (let z = 0; z < MAP_MAX_Z; z++) {
+        const row = z * MAP_WIDTH;
+        for (let x = 0; x < MAP_MAX_X; x++) {
+            const h00 = TERRAIN_HEIGHT_MAP[row + x];
+            const gx = Math.abs(TERRAIN_HEIGHT_MAP[row + x + 1] - h00);
+            const gz = Math.abs(TERRAIN_HEIGHT_MAP[row + MAP_WIDTH + x] - h00);
+            const g = gx + gz;
+            if (g > maxGrad) maxGrad = g;
+        }
+    }
+    window.__terrainSafeForLoSShortcut = (0.2 * maxGrad < 0.72);
+    window.minimapTerrainDirty = true;
+    window.minimapBgDirty = true;
 }
 generateTerrainHeightMap();
+function getTerrainHeightInt(ix, iz) {
+    const cx = ix + MAP_HALF_W;
+    const cz = iz + MAP_HALF_H;
+    if (cx >= 0 && cx < MAP_MAX_X && cz >= 0 && cz < MAP_MAX_Z) {
+        return TERRAIN_HEIGHT_MAP[cz * MAP_WIDTH + cx];
+    }
+    return getTerrainHeight(ix, iz);
+}
 function getTerrainHeight(x, z) {
-    const cx = x + 150;
-    const cz = z + 150;
-    if (cx < 0 || cx >= 299 || cz < 0 || cz >= 299) {
+    const cx = x + MAP_HALF_W;
+    const cz = z + MAP_HALF_H;
+    if (cx < 0 || cx >= MAP_MAX_X || cz < 0 || cz >= MAP_MAX_Z) {
         let noise = Math.sin(x * 0.04) * Math.sin(z * 0.04) * 2.0 + Math.cos(x * 0.08) * 0.5;
         for (let i = 0; i < MOUNTAINS.length; i++) {
             const m = MOUNTAINS[i];
@@ -415,11 +952,11 @@ function getTerrainHeight(x, z) {
     const fz = Math.floor(cz);
     const rx = cx - fx;
     const rz = cz - fz;
-    const idx = fz * 300 + fx;
+    const idx = fz * MAP_WIDTH + fx;
     const h00 = TERRAIN_HEIGHT_MAP[idx];
     const h10 = TERRAIN_HEIGHT_MAP[idx + 1];
-    const h01 = TERRAIN_HEIGHT_MAP[idx + 300];
-    const h11 = TERRAIN_HEIGHT_MAP[idx + 301];
+    const h01 = TERRAIN_HEIGHT_MAP[idx + MAP_WIDTH];
+    const h11 = TERRAIN_HEIGHT_MAP[idx + MAP_WIDTH + 1];
     const h0 = h00 * (1 - rx) + h10 * rx;
     const h1 = h01 * (1 - rx) + h11 * rx;
     return h0 * (1 - rz) + h1 * rz;
@@ -430,8 +967,10 @@ let cachedCollisionBuildings = [];
 const _sharedFloorResult = { y: 0, onWall: false, isRamp: false, rampDx: 0, rampDz: 0, ejectX: null, ejectZ: null, onSiegeTower: false };
 window.__activeSiegeTowers = [];
 function getFloorHeight(unit, nextX, nextZ) {
-    let floorHeight = getTerrainHeight(nextX, nextZ);
+    const terrainHeight = getTerrainHeight(nextX, nextZ);
+    let floorHeight = terrainHeight;
     let onWall = false;
+    let hasTowerElevatorOverhang = false;
     let onSiegeTower = false;
     let rampEntity = null;
     let ejectX = null;
@@ -439,108 +978,85 @@ function getFloorHeight(unit, nextX, nextZ) {
 
     if (buildingGridDirty) rebuildBuildingGrid();
 
-    const cellIdx = getSpatialCell(nextX, nextZ);
-    const localBuildings = buildingGrid[cellIdx];
+    const tGX = Math.floor(nextX + MAP_HALF_W);
+    const tGZ = Math.floor(nextZ + MAP_HALF_H);
+    const localBuildings = (tGX >= 0 && tGX < MAP_WIDTH && tGZ >= 0 && tGZ < MAP_HEIGHT)
+        ? floorTileGrid[tGZ * MAP_WIDTH + tGX]
+        : buildingGrid[getSpatialCell(nextX, nextZ)];
     
-    if (localBuildings) localBuildings.forEach(e => {
-        if (e.isPlanned && e.resourcesDelivered === 0) return;
+    if (localBuildings && localBuildings.length > 0) {
         const colRad = unit.radius || 0.1;
-        if (e.type === "keep") {
-            const absX = Math.abs(nextX - e.x);
-            const absZ = Math.abs(nextZ - e.z);
-            const pad = Math.min(colRad, 0.4) * 0.9;
-            if (absX <= 2.5 + pad && absZ <= 2.5 + pad) {
-                if (unit.y >= e.y + e.height - 0.8 || (unit && unit.weapon === "Assassin")) {
-                    if (e.y + e.height > floorHeight) {
-                        floorHeight = e.y + e.height;
-                        onWall = true;
-                    }
-                }
-            }
-        } else if (e.type !== "farm" && e.type !== "mine" && e.type !== "tower") {
-            const hw = (e.dimX !== undefined ? e.dimX : ((e.radius || 0.5) * 2)) / 2;
-            const hd = (e.dimZ !== undefined ? e.dimZ : ((e.radius || 0.5) * 2)) / 2;
-            
-            if (nextX < e.x - hw - 1.0 || nextX > e.x + hw + 1.0 || nextZ < e.z - hd - 1.0 || nextZ > e.z + hd + 1.0) return;
-            
-            let isInside = false;
-            let isTouching = false;
-            let tDistSq = 0;
-            const effColRad = Math.min(colRad, 0.4) * 1.5; // Increased to give leeway for units bumping on corners
-            
-            const clampX = Math.max(e.x - hw, Math.min(nextX, e.x + hw));
-            const clampZ = Math.max(e.z - hd, Math.min(nextZ, e.z + hd));
-            isInside = (clampX === nextX && clampZ === nextZ);
-            const distSq = (nextX - clampX)**2 + (nextZ - clampZ)**2;
-            isTouching = isInside || distSq < effColRad * effColRad;
-            
-            if (isTouching) {
-                let roofHeight = e.y + (e.type === "wall_column" && e.blocks && e.blocks.length > 0 ? e.blocks.length : (e.height || 2.0));
-                let currentIsRamp = false;
-                
-                if (e.isRamp && (!e.blocks || e.blocks.length === e.originalHeight)) {
-                    const dot = (nextX - e.x) * e.rampDx + (nextZ - e.z) * e.rampDz;
-                    const extraH = dot * Math.tan(e.rampSlope * Math.PI / 180);
-                    roofHeight = e.y + e.exactHeight + extraH;
-                    currentIsRamp = true;
-                }
-                
-                let maxStep = currentIsRamp ? 1.6 : 0.8;
-                if (unit && unit.weapon === "Assassin") maxStep = 999.0;
-                
-                if (unit && typeof pathGrid !== "undefined") {
-                    const unitGX = Math.round(unit.x) + 150;
-                    const unitGZ = Math.round(unit.z) + 150;
-                    if (unitGX >= 0 && unitGX < 300 && unitGZ >= 0 && unitGZ < 300) {
-                        const unitSurfs = pathGrid[unitGZ * 300 + unitGX];
-                        const gHeight = getTerrainHeight(unit.x, unit.z);
-                        if (unit.y > gHeight + 0.5) {
-                            // maxStep=999 hack removed, rely on elevators
-                        }
-                    }
-                }
-                
-                if (unit.y >= roofHeight - maxStep) {
-                    if (roofHeight > floorHeight) {
-                        floorHeight = roofHeight;
-                        if (e.type === "wall_column" || e.type === "gatehouse" || e.type === "keep" || e.type === "tower_tile") {
+        const unitGX = (unit && typeof pathGrid !== "undefined") ? Math.round(unit.x) + MAP_HALF_W : -1;
+        const unitGZ = (unit && typeof pathGrid !== "undefined") ? Math.round(unit.z) + MAP_HALF_H : -1;
+        const unitInPathBounds = (unitGX >= 0 && unitGX < MAP_WIDTH && unitGZ >= 0 && unitGZ < MAP_HEIGHT);
+        const effColRad = Math.min(colRad, 0.4) * 1.5; // Increased to give leeway for units bumping on corners
+        const effColRadSq = effColRad * effColRad;
+        for (let bi = 0; bi < localBuildings.length; bi++) {
+            const e = localBuildings[bi];
+            if (e.isDead || e.state === "dead") continue;
+            if (e.isPlanned && e.resourcesDelivered === 0) continue;
+            if (e.type === "keep") {
+                const absX = Math.abs(nextX - e.x);
+                const absZ = Math.abs(nextZ - e.z);
+                const pad = Math.min(colRad, 0.4) * 0.9;
+                if (absX <= 2.5 + pad && absZ <= 2.5 + pad) {
+                    if (unit.y >= e.y + e.height - 0.8 || (unit && unit.weapon === "Assassin")) {
+                        if (e.y + e.height > floorHeight) {
+                            floorHeight = e.y + e.height;
                             onWall = true;
-                            if (currentIsRamp) rampEntity = e;
-                            else rampEntity = null;
                         }
                     }
-                } else {
-                    let shouldEject = true;
+                }
+            } else if (e.type !== "farm" && e.type !== "mine" && e.type !== "tower") {
+                const hw = (e.dimX !== undefined ? e.dimX : ((e.radius || 0.5) * 2)) / 2;
+                const hd = (e.dimZ !== undefined ? e.dimZ : ((e.radius || 0.5) * 2)) / 2;
+                
+                if (nextX < e.x - hw - 1.0 || nextX > e.x + hw + 1.0 || nextZ < e.z - hd - 1.0 || nextZ > e.z + hd + 1.0) continue;
+                
+                const clampX = Math.max(e.x - hw, Math.min(nextX, e.x + hw));
+                const clampZ = Math.max(e.z - hd, Math.min(nextZ, e.z + hd));
+                const isInside = (clampX === nextX && clampZ === nextZ);
+                const distSq = (nextX - clampX)**2 + (nextZ - clampZ)**2;
+                const isTouching = isInside || distSq < effColRadSq;
+                
+                if (isTouching) {
+                    let roofHeight = e.y + (e.type === "wall_column" && e.blocks && e.blocks.length > 0 ? e.blocks.length : (e.height || 2.0));
+                    let currentIsRamp = false;
                     
-                    if (e.type === "tower_tile" || e.type === "tower") {
-                        if (unit.y > getTerrainHeight(unit.x, unit.z) + 0.5) shouldEject = false;
-                        else if (typeof pathGrid !== "undefined") {
-                            const unitGX = Math.round(unit.x) + 150;
-                            const unitGZ = Math.round(unit.z) + 150;
-                            if (unitGX >= 0 && unitGX < 300 && unitGZ >= 0 && unitGZ < 300) {
-                                const unitSurfs = pathGrid[unitGZ * 300 + unitGX];
+                    if (e.isRamp && (!e.blocks || e.blocks.length === e.originalHeight)) {
+                        const dot = (nextX - e.x) * e.rampDx + (nextZ - e.z) * e.rampDz;
+                        const extraH = dot * Math.tan(e.rampSlope * Math.PI / 180);
+                        roofHeight = e.y + e.exactHeight + extraH;
+                        currentIsRamp = true;
+                    }
+                    
+                    let maxStep = currentIsRamp ? 1.6 : 0.8;
+                    if (unit && unit.weapon === "Assassin") maxStep = 999.0;
+                    
+                    if (unit.y >= roofHeight - maxStep) {
+                        if (roofHeight > floorHeight) {
+                            floorHeight = roofHeight;
+                            if (e.type === "wall_column" || e.type === "gatehouse" || e.type === "keep" || e.type === "tower_tile") {
+                                onWall = true;
+                                if (currentIsRamp) rampEntity = e;
+                                else rampEntity = null;
+                            }
+                        }
+                    } else {
+                        let shouldEject = true;
+                        
+                        if (e.type === "tower_tile" || e.type === "tower") {
+                            if (unit.y > getTerrainHeight(unit.x, unit.z) + 0.5) shouldEject = false;
+                            else if (unitInPathBounds) {
+                                const unitSurfs = pathGrid[unitGZ * MAP_WIDTH + unitGX];
                                 if (unitSurfs && unitSurfs.isWall) shouldEject = false;
                             }
                         }
-                    }
-                    
-                    if ((e.type === "gatehouse" || e.type === "keep") && e.isOpen !== false) {
-                        shouldEject = false;
-                    }
-                    if (shouldEject && isInside) {
-                        if (e.type === "tower" && inCell) {
-                            const dLeft = nextX - (inCell.x - 0.5);
-                            const dRight = (inCell.x + 0.5) - nextX;
-                            const dTop = nextZ - (inCell.z - 0.5);
-                            const dBottom = (inCell.z + 0.5) - nextZ;
-                            const minDist = Math.min(dLeft, dRight, dTop, dBottom);
-                            if (minDist > 0.15) {
-                                if (minDist === dLeft) ejectX = inCell.x - 0.5 - (colRad + 0.1);
-                                else if (minDist === dRight) ejectX = inCell.x + 0.5 + (colRad + 0.1);
-                                else if (minDist === dTop) ejectZ = inCell.z - 0.5 - (colRad + 0.1);
-                                else ejectZ = inCell.z + 0.5 + (colRad + 0.1);
-                            }
-                        } else {
+                        
+                        if ((e.type === "gatehouse" || e.type === "keep") && e.isOpen !== false) {
+                            shouldEject = false;
+                        }
+                        if (shouldEject && isInside) {
                             const dLeft = nextX - (e.x - hw);
                             const dRight = (e.x + hw) - nextX;
                             const dTop = nextZ - (e.z - hd);
@@ -552,31 +1068,36 @@ function getFloorHeight(unit, nextX, nextZ) {
                                 else if (minDist === dTop) ejectZ = e.z - hd - (colRad + 0.1);
                                 else ejectZ = e.z + hd + (colRad + 0.1);
                             }
+                        } else if (!shouldEject && (isInside || distSq < 0.04) && (e.type === "tower_tile" || e.type === "gatehouse" || e.type === "keep")) {
+                            if (unit.y > floorHeight) {
+                                floorHeight = unit.y; // Sustains current altitude for elevators/passages
+                                onWall = true;
+                            }
+                        } else if (!shouldEject && e.type === "tower_tile" && distSq < effColRadSq && unit.y > terrainHeight + 0.5) {
+                            hasTowerElevatorOverhang = true;
                         }
-                    } else if (!shouldEject && (isInside || distSq < 0.04) && (e.type === "tower_tile" || e.type === "gatehouse" || e.type === "keep")) {
-                        if (unit.y > floorHeight) {
-                            floorHeight = unit.y; // Sustains current altitude for elevators/passages
-                            onWall = true;
-                        }
-                    } else {
-                        // (Comment obsolete: this block just sustains altitude, it doesn't hoist to roof)
                     }
                 }
             }
         }
-    });
+    }
+
+    if (!onWall && hasTowerElevatorOverhang && unit.y > floorHeight) {
+        floorHeight = unit.y;
+        onWall = true;
+    }
 
     if (!onWall && unit && unit.y !== undefined) {
         // Fallback for microscopic diagonal gaps between blocks (only for walls)
         const bx = Math.floor(nextX);
         const bz = Math.floor(nextZ);
         for (let _i = 0; _i < 4; _i++) {
-            const cx = bx + (_i % 2);
-            const cz = bz + Math.floor(_i / 2);
-            if (Math.hypot(cx - nextX, cz - nextZ) <= 0.55) {
-                if (cx >= -150 && cx < 150 && cz >= -150 && cz < 150) {
-                    let surfs = pathGrid[(cz + 150) * 300 + (cx + 150)];
-                    if (surfs && surfs.length > 0 && surfs.isWall) {
+            const cx = bx + (_i & 1);
+            const cz = bz + (_i >> 1);
+            if (cx >= -MAP_HALF_W && cx < MAP_HALF_W && cz >= -MAP_HALF_H && cz < MAP_HALF_H) {
+                let surfs = pathGrid[(cz + MAP_HALF_H) * MAP_WIDTH + (cx + MAP_HALF_W)];
+                if (surfs && surfs.length > 0 && surfs.isWall) {
+                    if (Math.hypot(cx - nextX, cz - nextZ) <= 0.55) {
                         for (let i = 0; i < surfs.length; i++) {
                             if (surfs[i] > floorHeight && (unit.y === 10000 || Math.abs(surfs[i] - unit.y) <= 0.8)) {
                                 floorHeight = surfs[i];
@@ -595,7 +1116,7 @@ function getFloorHeight(unit, nextX, nextZ) {
             const st = activeSiegeTowers[i];
             if (st.type === "siege_tower" && st.state !== "dead" && !st.isPlanned) {
                 if (Math.abs(nextX - st.x) > 2.0 || Math.abs(nextZ - st.z) > 2.0) continue;
-                const rot = (st.mesh ? st.mesh.rotation.y : 0);
+                const rot = (st.rotationY !== undefined ? st.rotationY : (st.mesh ? st.mesh.rotation.y : 0));
                 const relX = nextX - st.x;
                 const relZ = nextZ - st.z;
                 const cosR = Math.cos(-rot);

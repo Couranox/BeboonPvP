@@ -10,20 +10,24 @@ function startPlacement(type) {
     if (config.material === "stone") {
         if (fRes.stone < effCost.cost) {
             showStatusLog("Missing Stone! Required: " + effCost.cost);
+            if (typeof playSfx === "function") playSfx("ui_error");
             return;
         }
     } else {
         if (fRes.wood < effCost.cost) {
             showStatusLog("Missing Wood! Required: " + effCost.cost);
+            if (typeof playSfx === "function") playSfx("ui_error");
             return;
         }
     }
     if (effCost.ironCost && fRes.iron < effCost.ironCost) {
         showStatusLog("Missing Iron! Required: " + effCost.ironCost);
+        if (typeof playSfx === "function") playSfx("ui_error");
         return;
     }
     if (fRes.gold < effCost.goldCost) {
         showStatusLog("Missing Gold! Required: " + effCost.goldCost + "g");
+        if (typeof playSfx === "function") playSfx("ui_error");
         return;
     }
     placementMode = type;
@@ -46,10 +50,7 @@ function cancelPlacement() {
     buildingDragStart = null;
     buildingDragGhosts.forEach(g => {
         scene.remove(g);
-        g.traverse(c => {
-            if (c.geometry) c.geometry.dispose();
-            if (c.material) c.material.dispose();
-        });
+        disposeHierarchy(g);
     });
     buildingDragGhosts = [];
     buildingDragLinePoints = [];
@@ -95,6 +96,47 @@ function getSnappedPoint(pt, e, mode) {
         res.z = isEvenZ ? Math.round(res.z - 0.5) + 0.5 : Math.round(res.z);
     }
     return res;
+}
+let _placementCheckStamp = 0;
+function _isPlacementBlockedAt(pt, config, checkTowerFootprint) {
+    if (buildingGridDirty) rebuildBuildingGrid();
+    const hwX = config.dimX !== undefined ? config.dimX / 2 : config.radius || 0.5;
+    const hwZ = config.dimZ !== undefined ? config.dimZ / 2 : config.radius || 0.5;
+    const padX = hwX + 6.0;
+    const padZ = hwZ + 6.0;
+    const minCX = Math.max(0, Math.floor((pt.x - padX + MAP_HALF_W) / SPATIAL_CELL_SIZE));
+    const maxCX = Math.min(SPATIAL_WIDTH - 1, Math.floor((pt.x + padX + MAP_HALF_W) / SPATIAL_CELL_SIZE));
+    const minCZ = Math.max(0, Math.floor((pt.z - padZ + MAP_HALF_H) / SPATIAL_CELL_SIZE));
+    const maxCZ = Math.min(SPATIAL_HEIGHT - 1, Math.floor((pt.z + padZ + MAP_HALF_H) / SPATIAL_CELL_SIZE));
+    const stamp = ++_placementCheckStamp;
+    for (let cz = minCZ; cz <= maxCZ; cz++) {
+        for (let cx = minCX; cx <= maxCX; cx++) {
+            const cIdx = cz * SPATIAL_WIDTH + cx;
+            const lists = [buildingGrid[cIdx], spatialGrid[cIdx]];
+            for (let li = 0; li < 2; li++) {
+                const cell = lists[li];
+                if (!cell) continue;
+                for (let i = 0; i < cell.length; i++) {
+                    const entity = cell[i];
+                    if (entity._placeStamp === stamp || entity.isDead || entity.state === "dead" || entity.baseSpeed !== 0) continue;
+                    entity._placeStamp = stamp;
+                    const eHwX = entity.dimX !== undefined ? entity.dimX / 2 : entity.radius || 0.5;
+                    const eHwZ = entity.dimZ !== undefined ? entity.dimZ / 2 : entity.radius || 0.5;
+                    const dx = Math.abs(entity.x - pt.x);
+                    const dz = Math.abs(entity.z - pt.z);
+                    if (dx < hwX + eHwX - 0.05 && dz < hwZ + eHwZ - 0.05) {
+                        if (checkTowerFootprint && entity.type === "tower" && entity.footprint) {
+                            const overlaps = entity.footprint.some(f => Math.abs(f.x - pt.x) < hwX + 0.5 - 0.05 && Math.abs(f.z - pt.z) < hwZ + 0.5 - 0.05);
+                            if (overlaps) return true;
+                        } else {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return false;
 }
 function handlePlacementGhostUpdate(e) {
     if (!placementMode) return;
@@ -177,10 +219,7 @@ function handlePlacementGhostUpdate(e) {
         while (buildingDragGhosts.length > buildingDragLinePoints.length) {
             let ghost = buildingDragGhosts.pop();
             scene.remove(ghost);
-            ghost.traverse(c => {
-                if (c.geometry) c.geometry.dispose();
-                if (c.material) c.material.dispose();
-            });
+            disposeHierarchy(ghost);
         }
         
         for (let i = 0; i < buildingDragLinePoints.length; i++) {
@@ -189,25 +228,16 @@ function handlePlacementGhostUpdate(e) {
             ghost.position.set(p.x, p.y, p.z);
             
             // We just do simple checks for the ghost coloring inline for performance
-            let isV = true;
-            entities.forEach(entity => {
-                if (entity.baseSpeed === 0) {
-                    const hwX = config.dimX !== undefined ? config.dimX / 2 : config.radius || 0.5;
-                    const hwZ = config.dimZ !== undefined ? config.dimZ / 2 : config.radius || 0.5;
-                    const eHwX = entity.dimX !== undefined ? entity.dimX / 2 : entity.radius || 0.5;
-                    const eHwZ = entity.dimZ !== undefined ? entity.dimZ / 2 : entity.radius || 0.5;
-                    if (Math.abs(entity.x - p.x) < hwX + eHwX - 0.05 && Math.abs(entity.z - p.z) < hwZ + eHwZ - 0.05) isV = false;
-                }
-            });
+            const isV = !_isPlacementBlockedAt(p, config, false);
             let isR = false;
-            const bx = Math.max(0, Math.min(299, Math.round(p.x) + 150));
-            const bz = Math.max(0, Math.min(299, Math.round(p.z) + 150));
+            const bx = Math.max(0, Math.min(MAP_MAX_X, Math.round(p.x) + MAP_HALF_W));
+            const bz = Math.max(0, Math.min(MAP_MAX_Z, Math.round(p.z) + MAP_HALF_H));
             const checkRad = Math.ceil((config.dimX ? Math.max(config.dimX, config.dimZ) / 2 : (config.radius || 0.5)) + 1.5);
             if (isV) {
                 for (let ox = -checkRad; ox <= checkRad && !isR; ox++) {
                     for (let oz = -checkRad; oz <= checkRad && !isR; oz++) {
-                        if (bx+ox >= 0 && bx+ox < 300 && bz+oz >= 0 && bz+oz < 300) {
-                            if (isRegionReachableForFaction(regionGrid[(bz+oz) * 300 + (bx+ox)], localFaction)) isR = true;
+                        if (bx+ox >= 0 && bx+ox < MAP_WIDTH && bz+oz >= 0 && bz+oz < MAP_HEIGHT) {
+                            if (isRegionReachableForFaction(regionGrid[(bz+oz) * MAP_WIDTH + (bx+ox)], localFaction)) isR = true;
                         }
                     }
                 }
@@ -229,27 +259,9 @@ function handlePlacementGhostUpdate(e) {
     pt = getSnappedPoint(pt, e, placementMode);
     if (pt) {
         placementGhost.position.set(pt.x, getTerrainHeight(pt.x, pt.z), pt.z);
-        let isValid = true;
         const config = BUILDING_TYPES[placementMode];
         // 1. Collisions check
-        entities.forEach(entity => {
-            if (entity.baseSpeed === 0) {
-                const hwX = config.dimX !== undefined ? config.dimX / 2 : config.radius || 0.5;
-                const hwZ = config.dimZ !== undefined ? config.dimZ / 2 : config.radius || 0.5;
-                const eHwX = entity.dimX !== undefined ? entity.dimX / 2 : entity.radius || 0.5;
-                const eHwZ = entity.dimZ !== undefined ? entity.dimZ / 2 : entity.radius || 0.5;
-                const dx = Math.abs(entity.x - pt.x);
-                const dz = Math.abs(entity.z - pt.z);
-                if (dx < hwX + eHwX - 0.05 && dz < hwZ + eHwZ - 0.05) {
-                    if (entity.type === "tower" && entity.footprint) {
-                        const overlaps = entity.footprint.some(f => Math.abs(f.x - pt.x) < hwX + 0.5 - 0.05 && Math.abs(f.z - pt.z) < hwZ + 0.5 - 0.05);
-                        if (overlaps) isValid = false;
-                    } else {
-                        isValid = false;
-                    }
-                }
-            }
-        });
+        let isValid = !_isPlacementBlockedAt(pt, config, true);
         // 2. Resource placement checks (Farms & Mines)
         if (placementMode === "farm") {
             const hasLand = isBuildingOnResource(pt.x, pt.z, config.radius, "fertile");
@@ -279,15 +291,15 @@ function handlePlacementGhostUpdate(e) {
         }
         let isReachable = false;
         if (isValid) {
-            const bx = Math.max(0, Math.min(299, Math.round(pt.x) + 150));
-            const bz = Math.max(0, Math.min(299, Math.round(pt.z) + 150));
+            const bx = Math.max(0, Math.min(MAP_MAX_X, Math.round(pt.x) + MAP_HALF_W));
+            const bz = Math.max(0, Math.min(MAP_MAX_Z, Math.round(pt.z) + MAP_HALF_H));
             const checkRad = Math.ceil((config.dimX ? Math.max(config.dimX, config.dimZ) / 2 : (config.radius || 0.5)) + 1.5);
             for (let ox = -checkRad; ox <= checkRad && !isReachable; ox++) {
                 for (let oz = -checkRad; oz <= checkRad && !isReachable; oz++) {
                     const cx = bx + ox;
                     const cz = bz + oz;
-                    if (cx >= 0 && cx < 300 && cz >= 0 && cz < 300) {
-                        const rId = regionGrid[cz * 300 + cx];
+                    if (cx >= 0 && cx < MAP_WIDTH && cz >= 0 && cz < MAP_HEIGHT) {
+                        const rId = regionGrid[cz * MAP_WIDTH + cx];
                         if (isRegionReachableForFaction(rId, localFaction)) isReachable = true;
                     }
                 }
@@ -311,25 +323,7 @@ function tryPlaceBuildingAt(pt, mode, factionOverride, prodIdxOverride) {
     const isLocalOwner = (ownerFac === localFaction);
     const config = BUILDING_TYPES[mode];
     // Validate
-    let isValid = true;
-    entities.forEach(entity => {
-        if (entity.baseSpeed === 0) {
-            const hwX = config.dimX !== undefined ? config.dimX / 2 : config.radius || 0.5;
-            const hwZ = config.dimZ !== undefined ? config.dimZ / 2 : config.radius || 0.5;
-            const eHwX = entity.dimX !== undefined ? entity.dimX / 2 : entity.radius || 0.5;
-            const eHwZ = entity.dimZ !== undefined ? entity.dimZ / 2 : entity.radius || 0.5;
-            const dx = Math.abs(entity.x - pt.x);
-            const dz = Math.abs(entity.z - pt.z);
-            if (dx < hwX + eHwX - 0.05 && dz < hwZ + eHwZ - 0.05) {
-                if (entity.type === "tower" && entity.footprint) {
-                    const overlaps = entity.footprint.some(f => Math.abs(f.x - pt.x) < hwX + 0.5 - 0.05 && Math.abs(f.z - pt.z) < hwZ + 0.5 - 0.05);
-                    if (overlaps) isValid = false;
-                } else {
-                    isValid = false;
-                }
-            }
-        }
-    });
+    let isValid = !_isPlacementBlockedAt(pt, config, true);
     let targetDeposit = null;
     if (mode === "farm") {
             // Farms can be placed anywhere, fertility will be determined at creation
@@ -364,6 +358,7 @@ function tryPlaceBuildingAt(pt, mode, factionOverride, prodIdxOverride) {
         if (isLocalOwner) {
             if (slopeTooSteep) showStatusLog("Terrain too steep here!");
             else showStatusLog("Invalid construction site!");
+            if (typeof playSfx === "function") playSfx("ui_error");
         }
         return;
     }
@@ -374,21 +369,33 @@ function tryPlaceBuildingAt(pt, mode, factionOverride, prodIdxOverride) {
     const ledger = getLedger(ownerFac);
     if (config.material === "stone") {
         if (effCost.cost && ledger.stone.spendable < effCost.cost) {
-            if (isLocalOwner) showStatusLog("Missing Stone! Required: " + effCost.cost);
+            if (isLocalOwner) {
+                showStatusLog("Missing Stone! Required: " + effCost.cost);
+                if (typeof playSfx === "function") playSfx("ui_error");
+            }
             return;
         }
     } else {
         if (effCost.cost && ledger.wood.spendable < effCost.cost) {
-            if (isLocalOwner) showStatusLog("Missing Wood! Required: " + effCost.cost);
+            if (isLocalOwner) {
+                showStatusLog("Missing Wood! Required: " + effCost.cost);
+                if (typeof playSfx === "function") playSfx("ui_error");
+            }
             return;
         }
     }
     if (effCost.goldCost && ledger.gold.spendable < effCost.goldCost) {
-        if (isLocalOwner) showStatusLog("Missing Gold! Required: " + effCost.goldCost);
+        if (isLocalOwner) {
+            showStatusLog("Missing Gold! Required: " + effCost.goldCost);
+            if (typeof playSfx === "function") playSfx("ui_error");
+        }
         return;
     }
     if (effCost.ironCost && ledger.iron.spendable < effCost.ironCost) {
-        if (isLocalOwner) showStatusLog("Missing Iron! Required: " + effCost.ironCost);
+        if (isLocalOwner) {
+            showStatusLog("Missing Iron! Required: " + effCost.ironCost);
+            if (typeof playSfx === "function") playSfx("ui_error");
+        }
         return;
     }
     if (!factionOverride && window.isPvpCommandMode && window.isPvpCommandMode()) {
@@ -430,7 +437,10 @@ function tryPlaceBuildingAt(pt, mode, factionOverride, prodIdxOverride) {
     } else if (isLocalOwner) {
         showStatusLog("Planned " + facLabel + " " + config.name + "!");
     }
-    if (isLocalOwner) updateUI();
+    if (isLocalOwner) {
+        if (typeof playSfxAt === "function") playSfxAt("build_place", pt.x, pt.z);
+        updateUI();
+    }
     
     // Free building must be constructed manually (b.resourcesNeededTotal === 0 handles time)
     
@@ -515,7 +525,7 @@ if (typeof window.blueprintGeos === 'undefined') {
                     }
                 }
                 geo.computeVertexNormals();
-                window.blueprintGeos.crenSlope = geo;
+                window.blueprintGeos.crenSlope = registerSharedGpuResource(geo);
             } else if (type === 'crenTop') {
                 window.blueprintGeos.crenTop = getSharedGeo('BoxGeometry', 0.5, 1.0, 0.5);
             }
@@ -523,12 +533,12 @@ if (typeof window.blueprintGeos === 'undefined') {
         return window.blueprintGeos[type];
     };
     window.blueprintMaterials = {
-        stone: new THREE.MeshBasicMaterial({ color: 0x00ff00, transparent: true, opacity: 0.4 }),
-        wood: new THREE.MeshBasicMaterial({ color: 0xd2a679, transparent: true, opacity: 0.4 }),
-        blocked: new THREE.MeshBasicMaterial({ color: 0xff0000, transparent: true, opacity: 0.4 }),
-        poor: new THREE.MeshBasicMaterial({ color: 0xff8c00, transparent: true, opacity: 0.4 }),
-        overlap: new THREE.MeshBasicMaterial({ color: 0xffff00, transparent: true, opacity: 0.4 }),
-        delete: new THREE.MeshBasicMaterial({ color: 0xd32f2f, transparent: true, opacity: 0.5 })
+        stone: registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0x00ff00, transparent: true, opacity: 0.4 })),
+        wood: registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0xd2a679, transparent: true, opacity: 0.4 })),
+        blocked: registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0xff0000, transparent: true, opacity: 0.4 })),
+        poor: registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0xff8c00, transparent: true, opacity: 0.4 })),
+        overlap: registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0xffff00, transparent: true, opacity: 0.4 })),
+        delete: registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0xd32f2f, transparent: true, opacity: 0.5 }))
     };
     window.wallBlueprintPool = [];
     window.wallBlueprintPoolIdx = 0;
@@ -805,26 +815,32 @@ function onMouseDown(e) {
             const pt = getTerrainIntersection(e.clientX, e.clientY);
             if (pt) {
                 let count = 0;
-                selectedEntities.forEach(unit => {
-                    const wStats = unit.weapon ? WEAPONS[unit.weapon] : null;
-                    const isRanged = wStats && (wStats.type === "bow" || wStats.type === "crossbow" || wStats.type === "catapult");
-                    if (unit.faction === localFaction && ((unit.type.startsWith("siege_") && unit.type !== "siege_engineer" && unit.type !== "siege_shield" && unit.type !== "siege_tower") || isRanged)) {
-                        let cmd = {
-                            state: "attack_ground",
-                            targetPosition: pt.clone(),
-                            targetEntity: null,
-                            savedFightMoveDest: null,
-                            path: null,
-                            pathCooldown: 0,
-                            timeNearTarget: 0
-                        };
-                        if (unit.weapon === "Short Bow" || unit.weapon === "Longbow" || unit.weapon === "Catapult" || unit.weapon === "Trebuchet" || unit.weapon === "Mangonel" || unit.weapon === "Slinger" || unit.weapon === "Ram") {
-                            cmd.timeStationary = 0;
+                const usePvpBatch = !!(window.PvpCommands && window.PvpCommands.beginOrderBatch && window.isPvpCommandMode && window.isPvpCommandMode());
+                if (usePvpBatch) window.PvpCommands.beginOrderBatch();
+                try {
+                    selectedEntities.forEach(unit => {
+                        const wStats = unit.weapon ? WEAPONS[unit.weapon] : null;
+                        const isRanged = wStats && (wStats.type === "bow" || wStats.type === "crossbow" || wStats.type === "catapult");
+                        if (unit.faction === localFaction && ((unit.type.startsWith("siege_") && unit.type !== "siege_engineer" && unit.type !== "siege_shield" && unit.type !== "siege_tower") || isRanged)) {
+                            let cmd = {
+                                state: "attack_ground",
+                                targetPosition: pt.clone(),
+                                targetEntity: null,
+                                savedFightMoveDest: null,
+                                path: null,
+                                pathCooldown: 0,
+                                timeNearTarget: 0
+                            };
+                            if (unit.weapon === "Short Bow" || unit.weapon === "Longbow" || unit.weapon === "Catapult" || unit.weapon === "Trebuchet" || unit.weapon === "Mangonel" || unit.weapon === "Slinger" || unit.weapon === "Ram") {
+                                cmd.timeStationary = 0;
+                            }
+                            enqueueOrExecute(unit, e, cmd);
+                            count++;
                         }
-                        enqueueOrExecute(unit, e, cmd);
-                        count++;
-                    }
-                });
+                    });
+                } finally {
+                    if (usePvpBatch) window.PvpCommands.flushOrderBatch();
+                }
                 
                 const milBldgs = selectedEntities.filter(b => b.faction === localFaction && ["barracks", "mercenary_post", "siegeshop"].includes(b.type));
                 if (milBldgs.length > 0) {
@@ -850,6 +866,7 @@ function onMouseDown(e) {
                 } else {
                     showStatusLog(e.shiftKey ? "Queued Attack Ground!" : "Attack Ground commanded.");
                 }
+                if (typeof playSfx === "function") playSfx("order_attack");
             }
             return;
         }
@@ -859,7 +876,7 @@ function onMouseDown(e) {
             const hasMilBldg = selectedEntities.some(ent => ent.faction === localFaction && ["barracks", "mercenary_post", "siegeshop"].includes(ent.type));
             if (!hasMobileUnit && !hasMilBldg) {
                 selectedEntities.forEach(ent => {
-                    if (ent.selectionRing) ent.selectionRing.material.visible = false;
+                    if (ent.selectionRing) ent.selectionRing.visible = false;
                 });
                 selectedEntities = [];
                 updateSelectionHUD();
@@ -876,18 +893,22 @@ function onMouseDown(e) {
             -(e.clientY / window.innerHeight) * 2 + 1
         );
         raycaster.setFromCamera(mouse, camera);
-        const checkMeshes = ((window.__activeUnits || entities).concat(window.__buildings || []).concat((window.__gameStateCache && window.__gameStateCache.trees) ? window.__gameStateCache.trees : [])).filter(ent => ent.state !== "dead" && ent.mesh).map(ent => ent.mesh);
+        const checkMeshes = collectSpatialRayCandidates(raycaster.ray, {
+            includeUnits: true,
+            includeBuildings: true,
+            includeTrees: true
+        });
         const intersects = raycaster.intersectObjects(checkMeshes, true).filter(h => !h.object.isCosmetic);
         if (intersects.length > 0) {
             let root = intersects[0].object;
             while (root.parent && root.parent !== scene) {
                 root = root.parent;
             }
-            let hitEnt = entities.find(ent => ent.mesh === root);
+            let hitEnt = (root.userData && root.userData.entity) || entities.find(ent => ent.mesh === root);
             
             // Redirect clicks from physics tiles to their parent tower
             if (hitEnt && hitEnt.type === "tower_tile" && hitEnt.parentId) {
-                let parentTower = entities.find(e => e.id === hitEnt.parentId);
+                let parentTower = getEntityById(hitEnt.parentId);
                 if (parentTower) hitEnt = parentTower;
             }
 
@@ -1051,6 +1072,7 @@ function onMouseDown(e) {
                     });
                     showStatusLog(cmdState === "fightmove" ? "Fight Move Rally point set!" : (cmdState === "help" ? "Help Rally point set!" : "Rally point set!"));
                 }
+                if (typeof playSfx === "function") playSfx(cmdState === "fightmove" ? "order_attack" : "order_move");
                 
                 // Clear the queued modes after issuing
                 isFightMoveQueued = false;
@@ -1062,6 +1084,131 @@ function onMouseDown(e) {
         }
     }
 }
+let _hoverRaycastRafPending = false;
+const _hoverRaycaster = new THREE.Raycaster();
+const _hoverMouseVec = new THREE.Vector2();
+
+function _runHoverRaycastUpdate() {
+    _hoverRaycastRafPending = false;
+    if (isRightDrag || isDragging || placementMode || wallDrawMode) {
+        if (wallTargetIndicator) wallTargetIndicator.visible = false;
+        return;
+    }
+    if (wallTargetIndicator) wallTargetIndicator.visible = false;
+    let hoveringEnemy = false;
+    let hoveringBlueprint = false;
+    let hoveringHelp = false;
+    if (selectedEntities.some(ent => ent.faction === localFaction && ent.baseSpeed > 0)) {
+        _hoverMouseVec.set(
+            (window.mouseX / window.innerWidth) * 2 - 1,
+            -(window.mouseY / window.innerHeight) * 2 + 1
+        );
+        _hoverRaycaster.setFromCamera(_hoverMouseVec, camera);
+        // Enemy and Blueprint hover logic
+        const hasKing = selectedEntities.some(e => e.type === "king");
+        const hasPeasant = selectedEntities.some(e => e.type === "peasant");
+        const checkMeshes = collectSpatialRayCandidates(_hoverRaycaster.ray, {
+            includeUnits: true,
+            includeBuildings: true,
+            includeTrees: hasKing,
+            filterFn: (ent) => (
+                (ent.faction !== localFaction && ent.faction !== "neutral" && (ent.type !== "tree" || hasKing) && ent.type !== "stone" && ent.type !== "gold" && ent.type !== "iron") ||
+                (ent.faction === localFaction && ent.isPlanned && hasPeasant) ||
+                (ent.faction === localFaction && !ent.isPlanned && canStructureBeRepaired(ent, localFaction) && hasPeasant) ||
+                (helpMode && ent.faction === localFaction)
+            )
+        });
+        const intersects = _hoverRaycaster.intersectObjects(checkMeshes, true).filter(h => !h.object.isCosmetic);
+        if (intersects.length > 0) {
+            let root = intersects[0].object;
+            while (root.parent && root.parent !== scene) {
+                root = root.parent;
+            }
+            let hoveredEnt = (root.userData && root.userData.entity) || entities.find(ent => ent.mesh === root);
+            if (hoveredEnt) hoveredEnt = getParentTowerIfTile(hoveredEnt);
+            if (hoveredEnt) {
+                if (helpMode && hoveredEnt.faction === localFaction) {
+                    if (helpHoverIndicator) {
+                        helpHoverIndicator.position.copy(hoveredEnt.mesh.position);
+                        helpHoverIndicator.position.y += (hoveredEnt.height || 1.0) + 1.0;
+                        helpHoverIndicator.quaternion.copy(camera.quaternion);
+                        helpHoverIndicator.visible = true;
+                    }
+                    if (helpGroundIndicator) helpGroundIndicator.visible = false;
+                    hoveringHelp = true;
+                } else if (hoveredEnt.faction === localFaction && ((hoveredEnt.isPlanned && hasPeasant) || (!hoveredEnt.isPlanned && canStructureBeRepaired(hoveredEnt, localFaction) && hasPeasant))) {
+                    hoveringBlueprint = true;
+                } else if (hoveredEnt.faction !== localFaction && (hoveredEnt.type !== "tree" || hasKing)) {
+                    enemyTargetIndicator.position.copy(hoveredEnt.mesh.position);
+                    enemyTargetIndicator.position.y += (hoveredEnt.height || 1.0) + 1.0;
+                    enemyTargetIndicator.quaternion.copy(camera.quaternion);
+                    enemyTargetIndicator.visible = true;
+                    hoveringEnemy = true;
+                }
+            }
+        }
+        // Wall hover logic
+        if (!hoveringEnemy && !hoveringBlueprint && terrainMesh) {
+            const wallMeshes = [];
+            const seenWallMeshes = new Set();
+            const tHit = _hoverRaycaster.intersectObject(terrainMesh);
+            if (tHit.length > 0) {
+                const tx = tHit[0].point.x;
+                const tz = tHit[0].point.z;
+                const cx = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((tx + MAP_HALF_W) / SPATIAL_CELL_SIZE)));
+                const cz = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((tz + MAP_HALF_H) / SPATIAL_CELL_SIZE)));
+                for (let dx = -3; dx <= 3; dx++) {
+                    for (let dz = -3; dz <= 3; dz++) {
+                        const cellX = cx + dx;
+                        const cellZ = cz + dz;
+                        if (cellX >= 0 && cellX < SPATIAL_WIDTH && cellZ >= 0 && cellZ < SPATIAL_HEIGHT) {
+                            const localBuildings = buildingGrid[cellZ * SPATIAL_WIDTH + cellX];
+                            if (localBuildings) {
+                                for (let i = 0; i < localBuildings.length; i++) {
+                                    const ent = localBuildings[i];
+                                    if (!ent.isDead && !ent.isPlanned && ent.mesh && (ent.type === "wall_column" || ent.type === "wall_ramp" || ent.type === "gatehouse" || ent.type === "keep" || ent.type === "tower")) {
+                                        if (!seenWallMeshes.has(ent.mesh)) {
+                                            seenWallMeshes.add(ent.mesh);
+                                            wallMeshes.push(ent.mesh);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (wallMeshes.length > 0) {
+                const wallHits = _hoverRaycaster.intersectObjects(wallMeshes, true).filter(h => !h.object.isCosmetic);
+                if (wallHits.length > 0) {
+                    wallTargetIndicator.position.copy(wallHits[0].point);
+                    wallTargetIndicator.position.y += 0.2;
+                    wallTargetIndicator.visible = true;
+                }
+            }
+        }
+    }
+    if (!hoveringEnemy && enemyTargetIndicator) {
+        enemyTargetIndicator.visible = false;
+    }
+    if (!hoveringHelp && helpHoverIndicator) {
+        helpHoverIndicator.visible = false;
+    }
+    if (hoveringBlueprint) {
+        document.body.style.cursor = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'32\' height=\'32\'><text y=\'24\' font-size=\'24\'>🔨</text></svg>") 16 16, pointer';
+    } else if (hoveringHelp) {
+        document.body.style.cursor = 'pointer';
+    } else if (helpMode) {
+        document.body.style.cursor = 'crosshair';
+    } else if (isRepairMode) {
+        document.body.style.cursor = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'32\' height=\'32\'><text y=\'24\' font-size=\'24\'>🔨</text></svg>") 16 16, pointer';
+    } else if (isCancelMode) {
+        document.body.style.cursor = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'32\' height=\'32\'><text y=\'24\' font-size=\'24\'>🚫</text></svg>") 16 16, not-allowed';
+    } else if (!attackGroundMode) {
+        document.body.style.cursor = "default";
+    }
+}
+
 function onMouseMove(e) {
     window.mouseX = e.clientX;
     window.mouseY = e.clientY;
@@ -1079,7 +1226,9 @@ function onMouseMove(e) {
         }
         return;
     }
-    if (wallTargetIndicator) wallTargetIndicator.visible = false;
+    if (isDragging || placementMode || wallDrawMode) {
+        if (wallTargetIndicator) wallTargetIndicator.visible = false;
+    }
     if (attackGroundMode && attackGroundIndicator) {
         const pt = getTerrainIntersection(e.clientX, e.clientY);
         if (pt) {
@@ -1117,111 +1266,9 @@ function onMouseMove(e) {
     }
     
     if (!isDragging && !placementMode && !wallDrawMode) {
-        let hoveringEnemy = false;
-        let hoveringBlueprint = false;
-        let hoveringHelp = false;
-        if (selectedEntities.some(ent => ent.faction === localFaction && ent.baseSpeed > 0)) {
-            const raycaster = new THREE.Raycaster();
-            const mouse = new THREE.Vector2(
-                (e.clientX / window.innerWidth) * 2 - 1,
-                -(e.clientY / window.innerHeight) * 2 + 1
-            );
-            raycaster.setFromCamera(mouse, camera);
-            // Enemy and Blueprint hover logic
-            const hasKing = selectedEntities.some(e => e.type === "king");
-            const hasPeasant = selectedEntities.some(e => e.type === "peasant");
-            const entsToSearch = (window.__activeUnits || entities).concat(window.__buildings || []).concat((window.__gameStateCache && window.__gameStateCache.trees) ? window.__gameStateCache.trees : []);
-            const checkMeshes = entsToSearch.filter(ent =>
-                ent.state !== "dead" && ent.mesh &&
-                (
-                    (ent.faction !== localFaction && ent.faction !== "neutral" && (ent.type !== "tree" || hasKing) && ent.type !== "stone" && ent.type !== "gold" && ent.type !== "iron") ||
-                    (ent.faction === localFaction && ent.isPlanned && hasPeasant) ||
-                    (ent.faction === localFaction && !ent.isPlanned && canStructureBeRepaired(ent, localFaction) && hasPeasant) ||
-                    (helpMode && ent.faction === localFaction)
-                )
-            ).map(ent => ent.mesh);
-            const intersects = raycaster.intersectObjects(checkMeshes, true).filter(h => !h.object.isCosmetic);
-            if (intersects.length > 0) {
-                let root = intersects[0].object;
-                while (root.parent && root.parent !== scene) {
-                    root = root.parent;
-                }
-                let hoveredEnt = entities.find(ent => ent.mesh === root);
-                if (hoveredEnt) hoveredEnt = getParentTowerIfTile(hoveredEnt);
-                if (hoveredEnt) {
-                    if (helpMode && hoveredEnt.faction === localFaction) {
-                        if (helpHoverIndicator) {
-                            helpHoverIndicator.position.copy(hoveredEnt.mesh.position);
-                            helpHoverIndicator.position.y += (hoveredEnt.height || 1.0) + 1.0;
-                            helpHoverIndicator.quaternion.copy(camera.quaternion);
-                            helpHoverIndicator.visible = true;
-                        }
-                        if (helpGroundIndicator) helpGroundIndicator.visible = false;
-                        hoveringHelp = true;
-                    } else if (hoveredEnt.faction === localFaction && ((hoveredEnt.isPlanned && hasPeasant) || (!hoveredEnt.isPlanned && canStructureBeRepaired(hoveredEnt, localFaction) && hasPeasant))) {
-                        hoveringBlueprint = true;
-                    } else if (hoveredEnt.faction !== localFaction && (hoveredEnt.type !== "tree" || hasKing)) {
-                        enemyTargetIndicator.position.copy(hoveredEnt.mesh.position);
-                        enemyTargetIndicator.position.y += (hoveredEnt.height || 1.0) + 1.0;
-                        enemyTargetIndicator.quaternion.copy(camera.quaternion);
-                        enemyTargetIndicator.visible = true;
-                        hoveringEnemy = true;
-                    }
-                }
-            }
-            // Wall hover logic
-            let wallMeshes = [];
-            let tHit = raycaster.intersectObject(terrainMesh);
-            if (tHit.length > 0) {
-                const tx = tHit[0].point.x;
-                const tz = tHit[0].point.z;
-                const cx = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((tx + 150) / SPATIAL_CELL_SIZE)));
-                const cz = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((tz + 150) / SPATIAL_CELL_SIZE)));
-                for (let dx = -3; dx <= 3; dx++) {
-                    for (let dz = -3; dz <= 3; dz++) {
-                        const cellX = cx + dx;
-                        const cellZ = cz + dz;
-                        if (cellX >= 0 && cellX < SPATIAL_WIDTH && cellZ >= 0 && cellZ < SPATIAL_HEIGHT) {
-                            const localBuildings = buildingGrid[cellZ * SPATIAL_WIDTH + cellX];
-                            if (localBuildings) {
-                                for (let i = 0; i < localBuildings.length; i++) {
-                                    const ent = localBuildings[i];
-                                    if (!ent.isDead && !ent.isPlanned && ent.mesh && (ent.type === "wall_column" || ent.type === "wall_ramp" || ent.type === "gatehouse" || ent.type === "keep" || ent.type === "tower")) {
-                                        if (!wallMeshes.includes(ent.mesh)) {
-                                            wallMeshes.push(ent.mesh);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            const wallHits = raycaster.intersectObjects(wallMeshes, true).filter(h => !h.object.isCosmetic);
-            if (wallHits.length > 0 && !hoveringEnemy && !hoveringBlueprint) {
-                wallTargetIndicator.position.copy(wallHits[0].point);
-                wallTargetIndicator.position.y += 0.2;
-                wallTargetIndicator.visible = true;
-            }
-        }
-        if (!hoveringEnemy && enemyTargetIndicator) {
-            enemyTargetIndicator.visible = false;
-        }
-        if (!hoveringHelp && helpHoverIndicator) {
-            helpHoverIndicator.visible = false;
-        }
-        if (hoveringBlueprint) {
-            document.body.style.cursor = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'32\' height=\'32\'><text y=\'24\' font-size=\'24\'>🔨</text></svg>") 16 16, pointer';
-        } else if (hoveringHelp) {
-            document.body.style.cursor = 'pointer';
-        } else if (helpMode) {
-            document.body.style.cursor = 'crosshair';
-        } else if (isRepairMode) {
-            document.body.style.cursor = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'32\' height=\'32\'><text y=\'24\' font-size=\'24\'>🔨</text></svg>") 16 16, pointer';
-        } else if (isCancelMode) {
-            document.body.style.cursor = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'32\' height=\'32\'><text y=\'24\' font-size=\'24\'>🚫</text></svg>") 16 16, not-allowed';
-        } else if (!attackGroundMode) {
-            document.body.style.cursor = "default";
+        if (!_hoverRaycastRafPending) {
+            _hoverRaycastRafPending = true;
+            requestAnimationFrame(_runHoverRaycastUpdate);
         }
     }
     if (placementMode) {
@@ -1265,6 +1312,33 @@ function onMouseMove(e) {
         dragBox.style.height = height + "px";
     }
 }
+function _findTowerTilesNear(tx, tz) {
+    const out = [];
+    if (typeof floorTileGrid === "undefined" || !floorTileGrid) return out;
+    if (buildingGridDirty) rebuildBuildingGrid();
+    const minX = Math.max(0, Math.floor(tx - 0.8 + MAP_HALF_W));
+    const maxX = Math.min(MAP_MAX_X, Math.floor(tx + 0.8 + MAP_HALF_W));
+    const minZ = Math.max(0, Math.floor(tz - 0.8 + MAP_HALF_H));
+    const maxZ = Math.min(MAP_MAX_Z, Math.floor(tz + 0.8 + MAP_HALF_H));
+    const seen = new Set();
+    for (let gz = minZ; gz <= maxZ; gz++) {
+        for (let gx = minX; gx <= maxX; gx++) {
+            const list = floorTileGrid[gz * MAP_WIDTH + gx];
+            if (!list) continue;
+            for (let i = 0; i < list.length; i++) {
+                const ent = list[i];
+                if (ent.type === "tower_tile" && !ent.isDead && !ent.isPlanned && !seen.has(ent)) {
+                    seen.add(ent);
+                    if (Math.abs(tx - ent.x) <= 0.8 && Math.abs(tz - ent.z) <= 0.8) {
+                        out.push(ent);
+                    }
+                }
+            }
+        }
+    }
+    return out;
+}
+
 function onMouseUp(e) {
     if (isBuildingDragging) {
         let pts = buildingDragLinePoints;
@@ -1292,10 +1366,7 @@ function onMouseUp(e) {
         buildingDragStart = null;
         buildingDragGhosts.forEach(g => {
             scene.remove(g);
-            g.traverse(c => {
-                if (c.geometry) c.geometry.dispose();
-                if (c.material) c.material.dispose();
-            });
+            disposeHierarchy(g);
         });
         buildingDragGhosts = [];
         buildingDragLinePoints = [];
@@ -1323,6 +1394,9 @@ function onMouseUp(e) {
             let pathIdx = 0;
             let currentSegDist = 0;
             const usedTileIds = new Set();
+            const usePvpBatch = !!(window.PvpCommands && window.PvpCommands.beginOrderBatch && window.isPvpCommandMode && window.isPvpCommandMode());
+            if (usePvpBatch) window.PvpCommands.beginOrderBatch();
+            try {
             mobileUnits.forEach((unit, idx) => {
                 let targetPos = rightDragPath[0].clone();
                 if (idx === mobileUnits.length - 1) {
@@ -1345,7 +1419,7 @@ function onMouseUp(e) {
                     }
                 }
                 // Check if targetPos is on or near a tower_tile
-                const nearbyTiles = entities.filter(e => e.type === "tower_tile" && !e.isDead && !e.isPlanned && Math.abs(targetPos.x - e.x) <= 0.8 && Math.abs(targetPos.z - e.z) <= 0.8);
+                const nearbyTiles = _findTowerTilesNear(targetPos.x, targetPos.z);
                 if (nearbyTiles.length > 0) {
                     let bestTile = nearbyTiles.find(t => !usedTileIds.has(t.id));
                     if (!bestTile) {
@@ -1428,12 +1502,16 @@ function onMouseUp(e) {
                 }
                 enqueueOrExecute(unit, e, cmd);
             });
+            } finally {
+                if (usePvpBatch) window.PvpCommands.flushOrderBatch();
+            }
             showStatusLog(rightDragFightMove ? (e.shiftKey ? "Queued Fight Move Formation!" : "Fight Move Formation issued!") : (e.shiftKey ? "Queued Formation command!" : "Formation command issued."));
         } else if (rightDragPath.length > 0) {
             const pt = (totalLength > 2.0 ? rightDragPath[rightDragPath.length - 1] : rightDragPath[0]).clone();
             
             // Check if pt is on a tower_tile
-            const hitTile = entities.find(e => e.type === "tower_tile" && !e.isDead && !e.isPlanned && Math.abs(pt.x - e.x) <= 0.8 && Math.abs(pt.z - e.z) <= 0.8);
+            const nearTilesPt = _findTowerTilesNear(pt.x, pt.z);
+            const hitTile = nearTilesPt.length > 0 ? nearTilesPt[0] : null;
             if (hitTile) {
                 pt.x = hitTile.x;
                 pt.z = hitTile.z;
@@ -1451,9 +1529,9 @@ function onMouseUp(e) {
             
             let formationSpots = [];
             if (!rightDragTargetEntity && mobileUnits.length > 1) {
-                const gx = Math.max(0, Math.min(299, Math.round(pt.x) + 150));
-                const gz = Math.max(0, Math.min(299, Math.round(pt.z) + 150));
-                const surfs = pathGrid[gz * 300 + gx];
+                const gx = Math.max(0, Math.min(MAP_MAX_X, Math.round(pt.x) + MAP_HALF_W));
+                const gz = Math.max(0, Math.min(MAP_MAX_Z, Math.round(pt.z) + MAP_HALF_H));
+                const surfs = pathGrid[gz * MAP_WIDTH + gx];
                 const isOnSiegeTower = (window.__activeSiegeTowers || []).some(st => 
                     st.state !== "dead" && !st.isPlanned && 
                     Math.abs(pt.x - st.x) <= 2.0 && Math.abs(pt.z - st.z) <= 2.0 && 
@@ -1498,9 +1576,9 @@ function onMouseUp(e) {
                         finalPt.y = getTerrainHeight(finalPt.x, finalPt.z);
                         
                         // Ensure this ground spot isn't clipping inside the wall/keep footprint
-                        const gcx = Math.max(0, Math.min(299, Math.floor(finalPt.x) + 150));
-                        const gcz = Math.max(0, Math.min(299, Math.floor(finalPt.z) + 150));
-                        const cSurfs = pathGrid[gcz * 300 + gcx];
+                        const gcx = Math.max(0, Math.min(MAP_MAX_X, Math.floor(finalPt.x) + MAP_HALF_W));
+                        const gcz = Math.max(0, Math.min(MAP_MAX_Z, Math.floor(finalPt.z) + MAP_HALF_H));
+                        const cSurfs = pathGrid[gcz * MAP_WIDTH + gcx];
                         const isBlocked = cSurfs && (cSurfs.isBuilding || cSurfs.isWall || cSurfs.length === 0);
                         
                         if (!isBlocked) {
@@ -1535,6 +1613,9 @@ function onMouseUp(e) {
                 }
             });
             
+            const usePvpBatch = !!(window.PvpCommands && window.PvpCommands.beginOrderBatch && window.isPvpCommandMode && window.isPvpCommandMode());
+            if (usePvpBatch) window.PvpCommands.beginOrderBatch();
+            try {
             mobileUnits.forEach((unit, uIdx) => {
                 let cmd = {
                     workerBuilding: null,
@@ -1604,15 +1685,23 @@ function onMouseUp(e) {
                 }
                 enqueueOrExecute(unit, e, cmd);
             });
+            } finally {
+                if (usePvpBatch) window.PvpCommands.flushOrderBatch();
+            }
             if (rightDragFightMove) {
                 showStatusLog("Fight Move issued!");
+                if (typeof playSfx === "function") playSfx("order_attack");
             } else {
                 if (rightDragTargetEntity && rightDragTargetEntity.faction === localFaction && rightDragTargetEntity.isPlanned) {
                     showStatusLog("Construct order issued!");
+                    if (typeof playSfx === "function") playSfx("order_move");
                 } else if (rightDragTargetEntity && rightDragTargetEntity.faction === localFaction && !rightDragTargetEntity.isPlanned && canStructureBeRepaired(rightDragTargetEntity, localFaction)) {
                     showStatusLog("Repair order issued!");
+                    if (typeof playSfx === "function") playSfx("order_move");
                 } else {
+                    const isEnemyAttack = !!(rightDragTargetEntity && rightDragTargetEntity.faction !== localFaction);
                     showStatusLog(rightDragTargetEntity ? "Attack order issued!" : "Movement command issued.");
+                    if (typeof playSfx === "function") playSfx(isEnemyAttack ? "order_attack" : "order_move");
                 }
             }
         }
@@ -1660,16 +1749,20 @@ function onMouseUp(e) {
                 -(dragStart.y / window.innerHeight) * 2 + 1
             );
             raycaster.setFromCamera(mouse, camera);
-            const checkMeshes = ((window.__activeUnits || entities).concat(window.__buildings || [])).filter(ent => ent.state !== "dead" && ent.mesh).map(ent => ent.mesh);
+            const checkMeshes = collectSpatialRayCandidates(raycaster.ray, {
+                includeUnits: true,
+                includeBuildings: true,
+                includeTrees: false
+            });
             const intersects = raycaster.intersectObjects(checkMeshes, true).filter(h => !h.object.isCosmetic);
             if (intersects.length > 0) {
                 let root = intersects[0].object;
                 while (root.parent && root.parent !== scene) {
                     root = root.parent;
                 }
-                let clicked = entities.find(ent => ent.mesh === root);
+                let clicked = (root.userData && root.userData.entity) || entities.find(ent => ent.mesh === root);
                 if (clicked && clicked.type === "tower_tile" && clicked.parentId) {
-                    const parentTower = entities.find(e => e.id === clicked.parentId);
+                    const parentTower = getEntityById(clicked.parentId);
                     if (parentTower) clicked = parentTower;
                 }
                 if (clicked && canStructureBeRepaired(clicked)) {
@@ -1693,7 +1786,7 @@ function onMouseUp(e) {
             candidates.forEach(ent => {
                 let targetEnt = ent;
                 if (targetEnt.type === "tower_tile" && targetEnt.parentId) {
-                    const pt = entities.find(e => e.id === targetEnt.parentId);
+                    const pt = getEntityById(targetEnt.parentId);
                     if (pt) targetEnt = pt;
                 }
                 if (seenIds.has(targetEnt.id)) return;
@@ -1739,16 +1832,20 @@ function onMouseUp(e) {
                 -(dragStart.y / window.innerHeight) * 2 + 1
             );
             raycaster.setFromCamera(mouse, camera);
-            const checkMeshes = ((window.__activeUnits || entities).concat(window.__buildings || [])).filter(ent => ent.state !== "dead" && ent.mesh).map(ent => ent.mesh);
+            const checkMeshes = collectSpatialRayCandidates(raycaster.ray, {
+                includeUnits: true,
+                includeBuildings: true,
+                includeTrees: false
+            });
             const intersects = raycaster.intersectObjects(checkMeshes, true).filter(h => !h.object.isCosmetic);
             if (intersects.length > 0) {
                 let root = intersects[0].object;
                 while (root.parent && root.parent !== scene) {
                     root = root.parent;
                 }
-                let clicked = entities.find(ent => ent.mesh === root);
+                let clicked = (root.userData && root.userData.entity) || entities.find(ent => ent.mesh === root);
                 if (clicked && clicked.type === "tower_tile" && clicked.parentId) {
-                    const parentTower = entities.find(e => e.id === clicked.parentId);
+                    const parentTower = getEntityById(clicked.parentId);
                     if (parentTower) clicked = parentTower;
                 }
                 if (clicked) {
@@ -1778,7 +1875,7 @@ function onMouseUp(e) {
             candidates.forEach(ent => {
                 let targetEnt = ent;
                 if (targetEnt.type === "tower_tile" && targetEnt.parentId) {
-                    const pt = entities.find(e => e.id === targetEnt.parentId);
+                    const pt = getEntityById(targetEnt.parentId);
                     if (pt) targetEnt = pt;
                 }
                 if (seenIds.has(targetEnt.id)) return;
@@ -1831,14 +1928,18 @@ function onMouseUp(e) {
             -(dragStart.y / window.innerHeight) * 2 + 1
         );
         raycaster.setFromCamera(mouse, camera);
-        const checkMeshes = ((window.__activeUnits || entities).concat(window.__buildings || []).concat((window.__gameStateCache && window.__gameStateCache.trees) ? window.__gameStateCache.trees : [])).filter(ent => ent.state !== "dead" && ent.mesh).map(ent => ent.mesh);
+        const checkMeshes = collectSpatialRayCandidates(raycaster.ray, {
+            includeUnits: true,
+            includeBuildings: true,
+            includeTrees: true
+        });
         const intersects = raycaster.intersectObjects(checkMeshes, true).filter(h => !h.object.isCosmetic);
         if (intersects.length > 0) {
             let root = intersects[0].object;
             while (root.parent && root.parent !== scene) {
                 root = root.parent;
             }
-            let clicked = entities.find(ent => ent.mesh === root);
+            let clicked = (root.userData && root.userData.entity) || entities.find(ent => ent.mesh === root);
             if (clicked) clicked = getParentTowerIfTile(clicked);
             if (clicked) {
                 ensureSelectionRing(clicked);
@@ -1910,6 +2011,9 @@ function onMouseUp(e) {
         const right = Math.max(dragStart.x, dragEnd.x);
         const bottom = Math.max(dragStart.y, dragEnd.y);
         if (!e.shiftKey) {
+            selectedEntities.forEach(ent => {
+                if (ent.selectionRing) ent.selectionRing.visible = false;
+            });
             selectedEntities = [];
         }
         entities.forEach(ent => {
@@ -1937,6 +2041,7 @@ function onMouseUp(e) {
                         if (!selectedEntities.includes(ent)) {
                             selectedEntities.push(ent);
                         }
+                        ensureSelectionRing(ent);
                         if (ent.selectionRing) ent.selectionRing.visible = true;
                     }
                 }
@@ -2032,6 +2137,7 @@ function onKeyDown(e) {
                     if (ent.selectionRing) ent.selectionRing.visible = false;
                 });
                 selectedEntities = [playerKing];
+                ensureSelectionRing(playerKing);
                 if (playerKing.selectionRing) playerKing.selectionRing.visible = true;
                 updateSelectionHUD();
             }
@@ -2055,6 +2161,7 @@ function onKeyDown(e) {
                     if (ent.selectionRing) ent.selectionRing.visible = false;
                 });
                 selectedEntities = [building];
+                ensureSelectionRing(building);
                 if (building.selectionRing) building.selectionRing.visible = true;
                 updateSelectionHUD();
             }
@@ -2068,6 +2175,13 @@ function onKeyDown(e) {
     if (e.code === "KeyK" && !keysPressed["KeyK"]) selectBuildingHotkey("keep", "keep");
     if (e.code === "KeyN" && !keysPressed["KeyN"]) selectBuildingHotkey("mercenary_post", "mercenary post");
     keysPressed[e.code] = true;
+    if (e.code === "F3") {
+        e.preventDefault();
+        window.__perfOverlayVisible = !window.__perfOverlayVisible;
+        const perfEl = document.getElementById("perf-overlay");
+        if (perfEl) perfEl.style.display = window.__perfOverlayVisible ? "block" : "none";
+        return;
+    }
     if (e.code === "Escape") {
         if (window.isPaused) {
             window.isPaused = false;
@@ -2100,7 +2214,7 @@ function onKeyDown(e) {
         }
         if (selectedEntities.length > 0) {
             selectedEntities.forEach(ent => {
-                if (ent.selectionRing) ent.selectionRing.material.visible = false;
+                if (ent.selectionRing) ent.selectionRing.visible = false;
             });
             selectedEntities = [];
             updateSelectionHUD();
@@ -2218,8 +2332,8 @@ function handleCameraMovement(deltaTime) {
     if (keysPressed["KeyD"] || keysPressed["ArrowRight"]) {
         cameraLookAt.addScaledVector(rightVec, step);
     }
-    cameraLookAt.x = THREE.MathUtils.clamp(cameraLookAt.x, -175, 175);
-    cameraLookAt.z = THREE.MathUtils.clamp(cameraLookAt.z, -175, 175);
+    cameraLookAt.x = THREE.MathUtils.clamp(cameraLookAt.x, -(MAP_HALF_W + 25), MAP_HALF_W + 25);
+    cameraLookAt.z = THREE.MathUtils.clamp(cameraLookAt.z, -(MAP_HALF_H + 25), MAP_HALF_H + 25);
     cameraLookAt.y = getTerrainHeight(cameraLookAt.x, cameraLookAt.z);
     updateCameraPosition();
 }

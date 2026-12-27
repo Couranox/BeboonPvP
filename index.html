@@ -11,13 +11,49 @@
     <!-- Load Three.js locally -->
     <script src="three.min.js"></script>
     <!-- PeerJS for 6-character room-code WebRTC signaling (graceful offline fallback built in) -->
-    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <script async src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
 <body>
     <div id="wall-cost-tooltip" style="position: absolute; display: none; background: rgba(0,0,0,0.8); color: white; padding: 5px 10px; border-radius: 0 0 4px 4px; pointer-events: none; font-family: 'Outfit', sans-serif; font-size: 14px; z-index: 1000; font-weight: bold; text-shadow: 1px 1px 2px black;"></div>
+    <div id="perf-overlay" style="display: none;"></div>
     <!-- Start Screen Overlay -->
     <div id="start-screen" class="parchment-theme" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1000; display: flex; flex-direction: column; justify-content: center; align-items: center; background-color: rgba(0,0,0,0.8);">
-        <h1 style="color: #4a3c31; font-size: 4em; margin-bottom: 0.5em; text-shadow: 2px 2px 4px rgba(0,0,0,0.3);">Kingdom Strategy Pro</h1>
+        <h1 style="color: #4a3c31; font-size: 4em; margin-bottom: 0.35em; text-shadow: 2px 2px 4px rgba(0,0,0,0.3);">Kingdom Strategy Pro</h1>
+        <div id="map-setup-panel" style="background: rgba(244, 232, 210, 0.94); border: 3px solid #8b5a2b; border-radius: 8px; padding: 14px 20px; margin-bottom: 22px; box-shadow: 0 4px 14px rgba(0,0,0,0.45); display: flex; flex-direction: column; gap: 10px; align-items: center; max-width: 780px; width: calc(100% - 40px); font-family: 'Outfit', sans-serif;">
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center;">
+                <span style="color: #4a3c31; font-weight: 700; font-size: 0.95em;">Map Mode:</span>
+                <button id="btn-map-standard" type="button" class="action-btn" style="padding: 7px 14px; font-size: 0.95em; cursor: pointer; background: linear-gradient(to bottom, #6e5a44, #4a3c31); color: #fff; border: 2px solid #ffd54f;">Standard (300×300)</button>
+                <button id="btn-map-lane" type="button" class="action-btn" style="padding: 7px 14px; font-size: 0.95em; cursor: pointer; background: linear-gradient(to bottom, #6e5a44, #4a3c31); color: #fff; border: 2px solid #8b5a2b; opacity: 0.78;">Long Corridor (500×100)</button>
+                <button id="btn-map-custom" type="button" class="action-btn" style="padding: 7px 14px; font-size: 0.95em; cursor: pointer; background: linear-gradient(to bottom, #6e5a44, #4a3c31); color: #fff; border: 2px solid #8b5a2b; opacity: 0.78;">Custom Size &amp; Keeps</button>
+            </div>
+            <div id="custom-map-controls" style="display: none; width: 100%; background: rgba(139, 90, 43, 0.12); border: 1px solid rgba(139, 90, 43, 0.45); border-radius: 6px; padding: 10px 14px; box-sizing: border-box; gap: 14px; align-items: center; justify-content: center; flex-wrap: wrap;">
+                <div style="display: flex; flex-direction: column; gap: 6px; font-size: 0.88em; color: #3e2723;">
+                    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                        <label style="font-weight: 700;">Width (X): <input id="custom-map-w" type="number" min="100" max="600" step="2" value="300" style="width: 66px; padding: 3px 6px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
+                        <label style="font-weight: 700;">Height (Z): <input id="custom-map-h" type="number" min="100" max="600" step="2" value="300" style="width: 66px; padding: 3px 6px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
+                    </div>
+                    <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                        <label style="font-weight: 700; color: #9c2424;">Red Keep X: <input id="custom-keep-x" type="number" step="1" value="-80" style="width: 66px; padding: 3px 6px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
+                        <label style="font-weight: 700; color: #9c2424;">Z: <input id="custom-keep-z" type="number" step="1" value="-40" style="width: 66px; padding: 3px 6px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
+                        <span id="custom-blue-keep-label" style="font-weight: 700; color: #1d437a; font-size: 0.92em;">Blue Keep: (80, 40)</span>
+                    </div>
+                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                        <button id="btn-custom-center-keeps" type="button" class="action-btn" style="padding: 4px 10px; font-size: 0.85em; cursor: pointer;">Auto 50/50 Ends</button>
+                        <button id="btn-custom-apply" type="button" class="wood-btn-gold" style="width: auto; margin-top: 0; padding: 4px 12px; font-size: 0.85em; cursor: pointer;">Apply Custom</button>
+                        <span id="custom-map-hint" style="font-size: 0.82em; color: #5d4037;">Even sizes 100–600 (max 300k tiles). Click map to place Red Keep.</span>
+                    </div>
+                </div>
+                <canvas id="custom-map-preview" width="160" height="104" title="Click or drag to place Red Keep (Blue Keep is mirrored)" style="border: 2px solid #4e342e; border-radius: 4px; background: #2c241b; cursor: crosshair; flex-shrink: 0;"></canvas>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center;">
+                <label for="map-code-input" style="color: #4a3c31; font-weight: 700; font-size: 0.95em;">Map Code:</label>
+                <input id="map-code-input" type="text" placeholder="STD-133742" autocomplete="off" spellcheck="false" style="padding: 6px 10px; width: 250px; border: 2px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-family: monospace; font-size: 0.92em; font-weight: 700; text-align: center;">
+                <button id="btn-map-code-apply" type="button" class="action-btn" style="padding: 6px 12px; font-size: 0.9em; cursor: pointer;">Apply</button>
+                <button id="btn-map-code-copy" type="button" class="wood-btn-gold" style="width: auto; margin-top: 0; padding: 6px 12px; font-size: 0.9em; cursor: pointer;">Copy Code</button>
+                <button id="btn-map-code-random" type="button" class="action-btn" style="padding: 6px 12px; font-size: 0.9em; cursor: pointer;">New Seed</button>
+            </div>
+            <div style="color: #5d4037; font-size: 0.8em;">Share or paste a code (e.g. <strong>LANE-123456</strong>, <strong>STD-123456</strong>, or <strong>CUSTOM-200x500-0_-200-123456</strong>).</div>
+        </div>
         <div style="display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; max-width: 1100px; padding: 0 20px;">
             <button id="btn-test-mode" class="action-btn" style="padding: 20px 40px; font-size: 1.5em; cursor: pointer;">Play Test Mode</button>
             <button id="btn-easy-mode" class="action-btn" style="padding: 20px 40px; font-size: 1.5em; cursor: pointer; background: linear-gradient(to bottom, #7db37d, #497a49); color: white;">Play Easy Mode</button>
@@ -58,6 +94,42 @@
                 </div>
 
                 <div class="pvp-rules-box">
+                    <div style="display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin-bottom: 10px;">
+                        <div style="flex: 1 1 200px;">
+                            <label for="pvp-map-mode-select" style="font-weight: 700; display: block; margin-bottom: 4px;">Map Mode:</label>
+                            <select id="pvp-map-mode-select" class="pvp-select">
+                                <option value="standard" selected>Standard (300×300)</option>
+                                <option value="lane">Long Corridor (500×100)</option>
+                                <option value="custom">Custom Size &amp; Keeps...</option>
+                            </select>
+                        </div>
+                        <div style="flex: 1 1 220px;">
+                            <label for="pvp-seed-input" style="font-weight: 700; display: block; margin-bottom: 4px;">Map / Seed Code:</label>
+                            <div style="display: flex; gap: 6px; align-items: center;">
+                                <input id="pvp-seed-input" type="text" placeholder="Random" autocomplete="off" spellcheck="false" style="flex: 1; min-width: 110px; padding: 6px 8px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-family: monospace; font-weight: 700; font-size: 0.9em;">
+                                <button id="btn-pvp-copy-seed" type="button" class="wood-btn-gold" style="width: auto; margin-top: 0; padding: 5px 10px; font-size: 0.8em;">Copy</button>
+                                <button id="btn-pvp-random-seed" type="button" class="action-btn" style="padding: 5px 9px; font-size: 0.8em; cursor: pointer;">🎲</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="pvp-custom-map-box" style="display: none; background: rgba(139, 90, 43, 0.12); border: 1px solid rgba(139, 90, 43, 0.35); border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 0.86em;">
+                        <div style="display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+                            <div style="display: flex; flex-direction: column; gap: 6px; flex: 1 1 240px;">
+                                <div style="display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center;">
+                                    <label style="font-weight: 700;">W <input id="pvp-custom-w" type="number" min="100" max="600" step="2" value="300" style="width: 58px; padding: 3px 5px;"></label>
+                                    <label style="font-weight: 700;">H <input id="pvp-custom-h" type="number" min="100" max="600" step="2" value="300" style="width: 58px; padding: 3px 5px;"></label>
+                                    <label style="font-weight: 700; color: #9c2424;">Red X <input id="pvp-custom-kx" type="number" step="1" value="-80" style="width: 58px; padding: 3px 5px;"></label>
+                                    <label style="font-weight: 700; color: #9c2424;">Red Z <input id="pvp-custom-kz" type="number" step="1" value="-40" style="width: 58px; padding: 3px 5px;"></label>
+                                    <span id="pvp-custom-blue-label" style="font-weight: 700; color: #1d437a;">Blue: (80, 40)</span>
+                                </div>
+                                <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                                    <button id="btn-pvp-custom-center-keeps" type="button" class="action-btn" style="padding: 3px 9px; font-size: 0.85em; cursor: pointer;">Auto 50/50 Ends</button>
+                                    <span style="font-size: 0.82em; color: #5d4037;">Click/drag map to place Red Keep (Blue mirrored).</span>
+                                </div>
+                            </div>
+                            <canvas id="pvp-custom-map-preview" width="160" height="104" title="Click or drag to place Red Keep (Blue Keep is mirrored)" style="border: 2px solid #4e342e; border-radius: 4px; background: #2c241b; cursor: crosshair; flex-shrink: 0;"></canvas>
+                        </div>
+                    </div>
                     <label for="pvp-preset-select" style="font-weight: 700; display: block; margin-bottom: 6px;">Starting Kingdom Resources (Both Players):</label>
                     <select id="pvp-preset-select" class="pvp-select">
                         <option value="standard" selected>Standard (100 Res + 100 Bread, 5 Barracks Gear)</option>
@@ -128,9 +200,15 @@
         <div style="background-color: #f4e8d2; padding: 30px; border: 4px solid #8b5a2b; border-radius: 8px; max-width: 600px; max-height: 90vh; overflow-y: auto; text-align: center; box-shadow: 0 0 20px rgba(0,0,0,0.5);">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
                 <h2 style="color: #4a3c31; font-family: 'Cinzel', serif; font-size: 2em; margin: 0;">Game Paused</h2>
-                <div style="display: flex; align-items: center; gap: 8px;">
-                    <label for="volume-slider" style="font-family: 'Outfit', sans-serif; font-weight: bold; color: #4a3c31;">Music Volume:</label>
-                    <input type="range" id="volume-slider" min="0" max="1" step="0.01" value="0.24" style="width: 100px; accent-color: #8b5a2b; cursor: pointer;">
+                <div style="display: flex; flex-direction: column; gap: 6px; align-items: flex-end;">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <label for="volume-slider" style="font-family: 'Outfit', sans-serif; font-weight: bold; color: #4a3c31;">Music:</label>
+                        <input type="range" id="volume-slider" min="0" max="1" step="0.01" value="0.24" style="width: 100px; accent-color: #8b5a2b; cursor: pointer;">
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <label for="sfx-volume-slider" style="font-family: 'Outfit', sans-serif; font-weight: bold; color: #4a3c31;">SFX:</label>
+                        <input type="range" id="sfx-volume-slider" min="0" max="1" step="0.01" value="0.65" style="width: 100px; accent-color: #8b5a2b; cursor: pointer;">
+                    </div>
                 </div>
             </div>
             
@@ -163,6 +241,11 @@
                         <option value="on" selected>On</option>
                         <option value="off">Off (Fast)</option>
                     </select>
+                </div>
+                <div style="display: flex; align-items: center; gap: 6px;">
+                    <span style="font-weight: bold; color: #4a3c31;">Map Code:</span>
+                    <span id="pause-map-code" style="font-family: monospace; font-weight: 700; background: #fffaf0; border: 1px solid #8b5a2b; border-radius: 4px; padding: 2px 7px; color: #3e2723;">STD-133742</span>
+                    <button id="btn-pause-copy-code" type="button" class="action-btn" style="padding: 2px 8px; font-size: 0.85em; cursor: pointer;">Copy</button>
                 </div>
             </div>
             <div style="text-align: left; margin-bottom: 25px; line-height: 1.6; font-family: 'Outfit', sans-serif;">
@@ -333,6 +416,9 @@
                 </div>
                 <div style="background: rgba(139, 90, 43, 0.1); padding: 15px; border-left: 4px solid #8b5a2b;">
                     <p style="margin: 0; font-size: 0.95em;"><strong>Jeweler:</strong> (20 Wood, 200 Gold, 1 Peasant.) Converts 20 Stone into 1 Gem (20s). Gems sell for 120, buy for 240, and give 121 gold when consumed by population.</p>
+                </div>
+                <div style="background: rgba(139, 90, 43, 0.1); padding: 15px; border-left: 4px solid #8b5a2b;">
+                    <p style="margin: 0; font-size: 0.95em;"><strong>Whitesmith:</strong> (20 Wood, 300 Gold, 1 Peasant.) Converts 20 Iron into 20 Fine Wares (20s). Fine Wares sell for 9, buy for 18, and give 10 gold each when consumed by population.</p>
                 </div>
                 <div style="background: rgba(139, 90, 43, 0.1); padding: 15px; border-left: 4px solid #8b5a2b;">
                     <p style="margin: 0; font-size: 0.95em;"><strong>Wall:</strong> (1 Stone.) Drag to place defensive walls. Units can stand on top for range and defense bonuses.</p>
@@ -717,6 +803,10 @@
                     <span class="btn-icon">💎</span>
                     <span class="btn-text">Jeweler</span>
                 </button>
+                <button id="btn-build-whitesmith" class="wood-btn" title="Cost: 20 Wood, 300 Gold. Crafts fine wares.">
+                    <span class="btn-icon">🍴</span>
+                    <span class="btn-text">Whitesmith</span>
+                </button>
             </div>
 
             <!-- Multi Selection Group -->
@@ -730,7 +820,7 @@
                     <div class="train-label">Spear</div>
                     <div class="train-icons">
                         <svg class="weapon-icon" viewBox="0 0 24 24"><line x1="4" y1="20" x2="18" y2="6" stroke="#8d6e63" stroke-width="2" stroke-linecap="round"/><polygon points="17,7 22,2 17,11" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/></svg>
-                        <span class="shop-badge" title="Poleturner" style="font-family: 'Segoe UI Emoji', sans-serif;">&#x1FAB5;</span>
+                        <span class="shop-badge" title="Poleturner" style="font-family: 'Segoe UI Emoji', sans-serif;">&#x1F38B;</span>
                     </div>
                     <div class="train-numbers"><span id="stock-Spear" class="stock-num" title="In Stock">0</span><span id="queue-Spear" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -739,7 +829,7 @@
                     <div class="train-label">Pike</div>
                     <div class="train-icons">
                         <svg class="weapon-icon" viewBox="0 0 24 24"><line x1="2" y1="22" x2="20" y2="4" stroke="#8d6e63" stroke-width="2" stroke-linecap="round"/><polygon points="19,5 23,1 19,9" fill="#cfd8dc" stroke="#90a4ae" stroke-width="0.5"/></svg>
-                        <span class="shop-badge" title="Poleturner" style="font-family: 'Segoe UI Emoji', sans-serif;">&#x1FAB5;</span>
+                        <span class="shop-badge" title="Poleturner" style="font-family: 'Segoe UI Emoji', sans-serif;">&#x1F38B;</span>
                     </div>
                     <div class="train-numbers"><span id="stock-Pike" class="stock-num" title="In Stock">0</span><span id="queue-Pike" class="queue-num" title="In Queue" style="color: #ffd700;">+0</span></div>
                 </button>
@@ -987,6 +1077,8 @@
     <!-- Game Scripts (Classic shared-scope order; 13-walls-defenses.js bootstraps init last) -->
     <script src="js/00-rng.js"></script>
     <script src="js/01-config.js"></script>
+    <script src="sfx/manifest.js"></script>
+    <script src="js/01b-sfx.js"></script>
     <script src="js/02-terrain-grid.js"></script>
     <script src="js/03-init-world.js"></script>
     <script src="js/04-entities-meshes.js"></script>
@@ -1000,6 +1092,7 @@
     <script src="js/12-game-loop.js"></script>
     <script src="js/12b-commands.js"></script>
     <script src="js/12c-pvp-network.js"></script>
+    <script src="js/12d-wall-construction.js"></script>
     <script src="js/13-walls-defenses.js"></script>
 </body>
 </html>

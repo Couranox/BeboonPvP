@@ -23,6 +23,7 @@ All scripts load as classic `<script>` tags sharing the browser global lexical s
 12. `js/12-game-loop.js` — `gameLoop()`, food/luxury/starvation/homelessness, Spy disguise, Assassin stealth, healthbars, `dealDamage()`, `triggerDeath()`, market & auto-trade.
 12b. `js/12b-commands.js` — Serializable PvP command queue and deterministic command executors (`PvpCommands`).
 12c. `js/12c-pvp-network.js` — 6-character room-code WebRTC P2P networking (PeerJS + `BroadcastChannel` + manual SDP fallback), lobby controller (`PvpNetwork`), and 20 Hz turn lockstep (`PvpLockstep`).
+12d. `js/12d-wall-construction.js` — Topology-aware fortification construction scheduler (clusters, chamfer depth, blocker DAG, 2D umbrella tickets, priority yielding, manual construct/cancel/reset/flowfield safeguards) and zero-lag incremental `pathGrid`/`clearanceGrid`/local-BFS `regionGrid`/`_losObstacleSAT` updates with neighbor-mesh coalescing.
 13. `js/13-walls-defenses.js` — `getWallPoints()`, towers, ramps, gatehouses, `updateDefenses()`, and the `DOMContentLoaded` / `setTimeout(init, 1)` bootstrap.
 
 ## Important Codebase Invariants

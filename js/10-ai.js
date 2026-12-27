@@ -53,6 +53,7 @@ function runAI(deltaTime) {
                 }
             });
             showStatusLog("Blue faction is launching an attack wave!", "warning");
+            if (typeof playSfx === "function") playSfx("wave_horn");
         }
     }
 }
@@ -180,15 +181,46 @@ function assignWaveUnitTarget(u, targets) {
     if (u.hasHorse && redKeep) {
         if (!u.flankPoint && blueKeep) {
             const isTop = GameRNG.sim.next() < 0.5;
-            if (isTop) {
+            if (typeof currentMapMode !== "undefined" && currentMapMode === "lane") {
+                const edgeZ = isTop ? -(MAP_HALF_H - 8) : (MAP_HALF_H - 8);
+                const startFlankX = blueKeep.x - 25;
+                u.flankPoint = new THREE.Vector3(startFlankX, getTerrainHeight(startFlankX, edgeZ), edgeZ);
+                u.flankPoint2 = new THREE.Vector3(redKeep.x, getTerrainHeight(redKeep.x, edgeZ), edgeZ);
+            } else if (typeof currentMapMode !== "undefined" && currentMapMode === "custom") {
+                const dx = redKeep.x - blueKeep.x;
+                const dz = redKeep.z - blueKeep.z;
+                const clampX = (v) => Math.max(-(MAP_HALF_W - 8), Math.min(MAP_HALF_W - 8, v));
+                const clampZ = (v) => Math.max(-(MAP_HALF_H - 8), Math.min(MAP_HALF_H - 8, v));
+                if (Math.abs(dx) >= Math.abs(dz)) {
+                    const edgeZ = isTop ? -(MAP_HALF_H - 8) : (MAP_HALF_H - 8);
+                    const stepX = (dx >= 0 ? 1 : -1) * Math.min(25, Math.abs(dx) * 0.25);
+                    const p1x = clampX(blueKeep.x + stepX);
+                    const p2x = clampX(redKeep.x);
+                    u.flankPoint = new THREE.Vector3(p1x, getTerrainHeight(p1x, edgeZ), edgeZ);
+                    u.flankPoint2 = new THREE.Vector3(p2x, getTerrainHeight(p2x, edgeZ), edgeZ);
+                } else {
+                    const edgeX = isTop ? -(MAP_HALF_W - 8) : (MAP_HALF_W - 8);
+                    const stepZ = (dz >= 0 ? 1 : -1) * Math.min(25, Math.abs(dz) * 0.25);
+                    const p1z = clampZ(blueKeep.z + stepZ);
+                    const p2z = clampZ(redKeep.z);
+                    u.flankPoint = new THREE.Vector3(edgeX, getTerrainHeight(edgeX, p1z), p1z);
+                    u.flankPoint2 = new THREE.Vector3(edgeX, getTerrainHeight(edgeX, p2z), p2z);
+                }
+            } else if (isTop) {
                 u.flankPoint = new THREE.Vector3(blueKeep.x, getTerrainHeight(blueKeep.x, redKeep.z - 30), redKeep.z - 30);
+                u.flankPoint2 = null;
             } else {
                 u.flankPoint = new THREE.Vector3(redKeep.x - 30, getTerrainHeight(redKeep.x - 30, blueKeep.z), blueKeep.z);
+                u.flankPoint2 = null;
             }
         }
         if (u.flankPoint && !u.flankReached) {
             const distToFlank = Math.hypot(u.x - u.flankPoint.x, u.z - u.flankPoint.z);
             if (distToFlank > 15.0) {
+                target = u.flankPoint;
+            } else if (u.flankPoint2) {
+                u.flankPoint = u.flankPoint2;
+                u.flankPoint2 = null;
                 target = u.flankPoint;
             } else {
                 u.flankReached = true;
@@ -285,6 +317,7 @@ function runHardModeAI(deltaTime) {
             hardBotWaveCount += 2;
         }
         showStatusLog("A hostile wave is approaching!", "warning");
+        if (typeof playSfx === "function") playSfx("wave_horn");
     }
 
     // Staggered Wave Release: 1 unit per frame
@@ -296,6 +329,21 @@ function runHardModeAI(deltaTime) {
                 cachedWaveTargets = getWaveTargets();
             }
             assignWaveUnitTarget(u, cachedWaveTargets);
+        }
+    }
+
+    // Fast cavalry flank waypoint advancement (prevents pausing between edge-hug legs)
+    if (gameFrameCount % 15 === 0) {
+        const activeList = window.__activeUnits || entities;
+        for (let i = 0; i < activeList.length; i++) {
+            const u = activeList[i];
+            if (u.faction === "blue" && u.state !== "dead" && u.isWaveUnit === true && u.hasHorse && u.flankPoint && !u.flankReached) {
+                const distToFlank = Math.hypot(u.x - u.flankPoint.x, u.z - u.flankPoint.z);
+                if (distToFlank <= 15.0) {
+                    if (!cachedWaveTargets) cachedWaveTargets = getWaveTargets();
+                    assignWaveUnitTarget(u, cachedWaveTargets);
+                }
+            }
         }
     }
 

@@ -91,6 +91,7 @@ const BUILDING_TYPES = {
     brewery:     { name: "Brewery",      radius: 1.5, height: 2.5, color: 0x8d6e63, maxHp: 300,  peasantCap: 0,  cost: 20, goldCost: 100, armor: 5 },
     carpenter:   { name: "Carpenter",    radius: 1.5, height: 2.5, color: 0x8b5a2b, maxHp: 300,  peasantCap: 0,  cost: 20, goldCost: 0, armor: 5 },
     jeweler:     { name: "Jeweler",      radius: 1.5, height: 2.5, color: 0x9c27b0, maxHp: 300,  peasantCap: 0,  cost: 20, goldCost: 200, armor: 5 },
+    whitesmith:  { name: "Whitesmith",   radius: 1.5, height: 2.5, color: 0xcfd8dc, maxHp: 300,  peasantCap: 0,  cost: 20, goldCost: 300, armor: 5 },
     wall_column: { name: "Wall Segment", radius: 0.5, height: 1.0, color: 0x9e9e9e, maxHp: 100,  peasantCap: 0,  cost: 1,  goldCost: 0, armor: 9 },
     gatehouse:   { name: "Gatehouse",    radius: 0.5, height: 1.0, color: 0x757575, maxHp: 50,   peasantCap: 0,  cost: 2,  goldCost: 0, armor: 9 },
     tower:       { name: "Tower",        radius: 1.5, height: 1.0, color: 0x9e9e9e, maxHp: 100,  peasantCap: 0,  cost: 2,  goldCost: 0, armor: 9 }
@@ -140,6 +141,9 @@ const WORKSHOP_PRODS = {
     ],
     jeweler: [
         { name: "Gem", type: "gem", cost: { stone: 20 }, time: 20 }
+    ],
+    whitesmith: [
+        { name: "Fine Wares", type: "fine_wares", cost: { iron: 20 }, time: 20 }
     ],
     poleturner: [
         { name: "Spear", type: "weapon", cost: { wood: 5 }, time: 5 },
@@ -336,6 +340,8 @@ function getItemEmoji(item) {
         "brew": "\u{1F37A}",
         "furniture": "\u{1FA91}",
         "gem": "\u{1F48E}",
+        "fine_wares": "\u{1F374}",
+        "Fine Wares": "\u{1F374}",
         "cloth": "\u{1F455}",
         "leather": "\u{1F462}",
         "chain": "\u{26D3}\u{FE0F}",

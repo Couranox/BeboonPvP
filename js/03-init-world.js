@@ -1,44 +1,420 @@
 // --- INITIALIZATION ---
+function copyTextToClipboardSafe(text, btnEl, restoredLabel) {
+    const flash = () => {
+        if (!btnEl) return;
+        const orig = restoredLabel || btnEl.dataset.origLabel || btnEl.innerText;
+        btnEl.dataset.origLabel = orig;
+        btnEl.innerText = "Copied!";
+        setTimeout(() => { btnEl.innerText = orig; }, 1400);
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(text).then(flash).catch(() => {
+            try {
+                const ta = document.createElement("textarea");
+                ta.value = text;
+                ta.style.position = "fixed";
+                ta.style.opacity = "0";
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand("copy");
+                document.body.removeChild(ta);
+                flash();
+            } catch (_) {}
+        });
+    } else {
+        try {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            document.body.removeChild(ta);
+            flash();
+        } catch (_) {}
+    }
+}
+window.copyTextToClipboardSafe = copyTextToClipboardSafe;
+
+function getCurrentCustomSpec() {
+    const raw = (typeof window !== "undefined" && window.__currentCustomMapSpec)
+        ? window.__currentCustomMapSpec
+        : { width: 300, height: 300, redKeepX: -80, redKeepZ: -40 };
+    return (typeof sanitizeCustomMapSpec === "function") ? sanitizeCustomMapSpec(raw) : raw;
+}
+
+function drawCustomMapPreview(canvasEl, specOverride) {
+    const canvas = canvasEl || document.getElementById("custom-map-preview");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const spec = specOverride
+        ? (typeof sanitizeCustomMapSpec === "function" ? sanitizeCustomMapSpec(specOverride) : specOverride)
+        : getCurrentCustomSpec();
+    const W = spec.width;
+    const H = spec.height;
+    const cw = canvas.width;
+    const ch = canvas.height;
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.fillStyle = "#2c241b";
+    ctx.fillRect(0, 0, cw, ch);
+
+    const pad = 8;
+    const scale = Math.min((cw - pad * 2) / W, (ch - pad * 2) / H);
+    const rw = W * scale;
+    const rh = H * scale;
+    const ox = (cw - rw) / 2;
+    const oy = (ch - rh) / 2;
+
+    // Terrain area
+    ctx.fillStyle = "#4c8a4f";
+    ctx.fillRect(ox, oy, rw, rh);
+    ctx.strokeStyle = "#d7ccc8";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(ox, oy, rw, rh);
+
+    // Safe keep margin guide (24u inside)
+    const mPx = 24 * scale;
+    if (rw > mPx * 2 && rh > mPx * 2) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+        ctx.setLineDash([3, 3]);
+        ctx.strokeRect(ox + mPx, oy + mPx, rw - mPx * 2, rh - mPx * 2);
+        ctx.restore();
+    }
+
+    // Center crosshairs
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
+    ctx.beginPath();
+    ctx.moveTo(ox + rw / 2, oy);
+    ctx.lineTo(ox + rw / 2, oy + rh);
+    ctx.moveTo(ox, oy + rh / 2);
+    ctx.lineTo(ox + rw, oy + rh / 2);
+    ctx.stroke();
+
+    const toX = (wx) => ox + (wx + W / 2) * scale;
+    const toY = (wz) => oy + (wz + H / 2) * scale;
+    const castleHalf = 22 * scale;
+
+    // Red Keep + castle box
+    const rx = toX(spec.redKeepX);
+    const ry = toY(spec.redKeepZ);
+    ctx.fillStyle = "rgba(214, 69, 69, 0.28)";
+    ctx.fillRect(rx - castleHalf, ry - castleHalf, castleHalf * 2, castleHalf * 2);
+    ctx.fillStyle = "#ff4444";
+    ctx.beginPath();
+    ctx.arc(rx, ry, Math.max(3, 4 * scale + 1.5), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Blue Keep (mirrored) + castle box
+    const bx = toX(-spec.redKeepX);
+    const by = toY(-spec.redKeepZ);
+    ctx.fillStyle = "rgba(59, 111, 182, 0.28)";
+    ctx.fillRect(bx - castleHalf, by - castleHalf, castleHalf * 2, castleHalf * 2);
+    ctx.fillStyle = "#4477ff";
+    ctx.beginPath();
+    ctx.arc(bx, by, Math.max(3, 4 * scale + 1.5), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#fff";
+    ctx.stroke();
+
+    canvas._previewRect = { ox, oy, rw, rh, W, H, scale };
+}
+window.drawCustomMapPreview = drawCustomMapPreview;
+
+function syncMapCodeUI() {
+    const mode = (typeof currentMapMode !== "undefined") ? currentMapMode : "standard";
+    const seed = (typeof GameRNG !== "undefined" && GameRNG.getSeed) ? GameRNG.getSeed() : "133742";
+    const spec = getCurrentCustomSpec();
+    const code = (typeof formatMapCode === "function")
+        ? formatMapCode(mode, seed, spec)
+        : ((mode === "lane" ? "LANE-" : (mode === "custom" ? `CUSTOM-${spec.width}x${spec.height}-${spec.redKeepX}_${spec.redKeepZ}-` : "STD-")) + seed);
+
+    const styleBtn = (id, active) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.style.borderColor = active ? "#ffd54f" : "#8b5a2b";
+        el.style.boxShadow = active ? "0 0 0 2px #ffd54f, 0 2px 6px rgba(0,0,0,0.4)" : "none";
+        el.style.opacity = active ? "1" : "0.78";
+    };
+    styleBtn("btn-map-standard", mode === "standard");
+    styleBtn("btn-map-lane", mode === "lane");
+    styleBtn("btn-map-custom", mode === "custom");
+
+    const customPanel = document.getElementById("custom-map-controls");
+    if (customPanel) customPanel.style.display = mode === "custom" ? "flex" : "none";
+    const cwEl = document.getElementById("custom-map-w");
+    const chEl = document.getElementById("custom-map-h");
+    const kxEl = document.getElementById("custom-keep-x");
+    const kzEl = document.getElementById("custom-keep-z");
+    const blueLbl = document.getElementById("custom-blue-keep-label");
+    if (cwEl) cwEl.value = spec.width;
+    if (chEl) chEl.value = spec.height;
+    if (kxEl) kxEl.value = spec.redKeepX;
+    if (kzEl) kzEl.value = spec.redKeepZ;
+    const blueX = spec.redKeepX === 0 ? 0 : -spec.redKeepX;
+    const blueZ = spec.redKeepZ === 0 ? 0 : -spec.redKeepZ;
+    if (blueLbl) blueLbl.innerText = `Blue Keep: (${blueX}, ${blueZ})`;
+    if (mode === "custom") drawCustomMapPreview();
+
+    const mapInput = document.getElementById("map-code-input");
+    if (mapInput) mapInput.value = code;
+    const pauseCode = document.getElementById("pause-map-code");
+    if (pauseCode) pauseCode.innerText = code;
+    const pvpModal = document.getElementById("pvp-lobby-modal");
+    const pvpHidden = (!pvpModal || pvpModal.style.display === "none");
+    if (pvpHidden) {
+        const pvpModeSelect = document.getElementById("pvp-map-mode-select");
+        if (pvpModeSelect) pvpModeSelect.value = mode;
+        const pvpCustomBox = document.getElementById("pvp-custom-map-box");
+        if (pvpCustomBox) pvpCustomBox.style.display = mode === "custom" ? "block" : "none";
+        const pvpW = document.getElementById("pvp-custom-w");
+        const pvpH = document.getElementById("pvp-custom-h");
+        const pvpKX = document.getElementById("pvp-custom-kx");
+        const pvpKZ = document.getElementById("pvp-custom-kz");
+        const pvpBlue = document.getElementById("pvp-custom-blue-label");
+        if (pvpW) pvpW.value = spec.width;
+        if (pvpH) pvpH.value = spec.height;
+        if (pvpKX) pvpKX.value = spec.redKeepX;
+        if (pvpKZ) pvpKZ.value = spec.redKeepZ;
+        if (pvpBlue) pvpBlue.innerText = `Blue: (${blueX}, ${blueZ})`;
+        const pvpSeedInput = document.getElementById("pvp-seed-input");
+        if (pvpSeedInput) pvpSeedInput.value = code;
+    }
+}
+window.syncMapCodeUI = syncMapCodeUI;
+
+function rebuildWorldPreview() {
+    if (!scene) return;
+    if (window.__forestInstancedMesh) {
+        if (window.__forestInstancedMesh.parent) window.__forestInstancedMesh.parent.remove(window.__forestInstancedMesh);
+        window.__forestInstancedMesh = null;
+    }
+    for (let i = 0; i < entities.length; i++) {
+        const ent = entities[i];
+        if (ent && ent.mesh) {
+            scene.remove(ent.mesh);
+            disposeHierarchy(ent.mesh);
+        }
+    }
+    entities.length = 0;
+    if (typeof resetPerformanceCaches === "function") resetPerformanceCaches();
+    nextEntityId = 1;
+    if (typeof generateTerrainHeightMap === "function") generateTerrainHeightMap();
+    if (typeof buildTerrain === "function") buildTerrain();
+    if (typeof spawnResourceDeposits === "function") spawnResourceDeposits();
+    growForest();
+    if (typeof syncMinimapCanvasSize === "function") syncMinimapCanvasSize();
+    window.minimapTerrainDirty = true;
+    window.minimapBgDirty = true;
+    buildingGridDirty = true;
+    needsPathGridUpdate = true;
+    needsRegionGridUpdate = true;
+    const cfg = (typeof getMapModeConfig === "function") ? getMapModeConfig() : { redKeep: { x: -80, z: -40 } };
+    cameraLookAt.set(cfg.redKeep.x, getTerrainHeight(cfg.redKeep.x, cfg.redKeep.z), cfg.redKeep.z);
+    if (typeof updateCameraPosition === "function") updateCameraPosition();
+    syncMapCodeUI();
+}
+window.rebuildWorldPreview = rebuildWorldPreview;
+
+function readCustomMapInputs() {
+    const cwEl = document.getElementById("custom-map-w");
+    const chEl = document.getElementById("custom-map-h");
+    const kxEl = document.getElementById("custom-keep-x");
+    const kzEl = document.getElementById("custom-keep-z");
+    return sanitizeCustomMapSpec({
+        width: cwEl ? parseInt(cwEl.value, 10) : 300,
+        height: chEl ? parseInt(chEl.value, 10) : 300,
+        redKeepX: kxEl ? parseInt(kxEl.value, 10) : -80,
+        redKeepZ: kzEl ? parseInt(kzEl.value, 10) : -40
+    });
+}
+
+function applyCustomInputsAndRebuild() {
+    const spec = readCustomMapInputs();
+    if (typeof setMapMode === "function") setMapMode("custom", spec);
+    rebuildWorldPreview();
+}
+
+function applyStartScreenMapSelectionIfPending() {
+    const mapInput = document.getElementById("map-code-input");
+    if (!mapInput || typeof parseMapCode !== "function" || typeof setMapMode !== "function") return;
+    const curSpec = getCurrentCustomSpec();
+    const currentCode = formatMapCode(currentMapMode, GameRNG.getSeed(), curSpec);
+    const entered = (mapInput.value || "").trim();
+    if (currentMapMode === "custom") {
+        const inputSpec = readCustomMapInputs();
+        const specChanged = inputSpec.width !== curSpec.width || inputSpec.height !== curSpec.height ||
+            inputSpec.redKeepX !== curSpec.redKeepX || inputSpec.redKeepZ !== curSpec.redKeepZ;
+        if (specChanged && (!entered || entered.toUpperCase() === currentCode.toUpperCase())) {
+            setMapMode("custom", inputSpec);
+            rebuildWorldPreview();
+            return;
+        }
+    }
+    if (!entered || entered.toUpperCase() === currentCode.toUpperCase()) return;
+    const parsed = parseMapCode(entered, currentMapMode, curSpec);
+    setMapMode(parsed.mode, parsed.customSpec);
+    GameRNG.setSeed(parsed.seed, true);
+    rebuildWorldPreview();
+}
+window.applyStartScreenMapSelectionIfPending = applyStartScreenMapSelectionIfPending;
+
+document.getElementById("btn-map-standard")?.addEventListener("click", () => {
+    if (typeof setMapMode === "function") setMapMode("standard");
+    rebuildWorldPreview();
+});
+document.getElementById("btn-map-lane")?.addEventListener("click", () => {
+    if (typeof setMapMode === "function") setMapMode("lane");
+    rebuildWorldPreview();
+});
+document.getElementById("btn-map-custom")?.addEventListener("click", () => {
+    const spec = getCurrentCustomSpec();
+    if (typeof setMapMode === "function") setMapMode("custom", spec);
+    rebuildWorldPreview();
+});
+document.getElementById("btn-custom-apply")?.addEventListener("click", applyCustomInputsAndRebuild);
+document.getElementById("btn-custom-center-keeps")?.addEventListener("click", () => {
+    const cwEl = document.getElementById("custom-map-w");
+    const chEl = document.getElementById("custom-map-h");
+    const spec = sanitizeCustomMapSpec({
+        width: cwEl ? parseInt(cwEl.value, 10) : 300,
+        height: chEl ? parseInt(chEl.value, 10) : 300
+    });
+    if (typeof setMapMode === "function") setMapMode("custom", spec);
+    rebuildWorldPreview();
+});
+["custom-map-w", "custom-map-h", "custom-keep-x", "custom-keep-z"].forEach(id => {
+    document.getElementById(id)?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            applyCustomInputsAndRebuild();
+        }
+    });
+    document.getElementById(id)?.addEventListener("change", () => {
+        if (currentMapMode === "custom") applyCustomInputsAndRebuild();
+    });
+});
+(function bindCustomMapPreviewPointer() {
+    const canvas = document.getElementById("custom-map-preview");
+    if (!canvas) return;
+    let dragging = false;
+    const pickAtEvent = (e, rebuildNow) => {
+        const pr = canvas._previewRect;
+        if (!pr || pr.scale <= 0) return;
+        const rect = canvas.getBoundingClientRect();
+        const px = (e.clientX - rect.left) * (canvas.width / (rect.width || canvas.width));
+        const py = (e.clientY - rect.top) * (canvas.height / (rect.height || canvas.height));
+        const wx = Math.round((px - pr.ox) / pr.scale - pr.W / 2);
+        const wz = Math.round((py - pr.oy) / pr.scale - pr.H / 2);
+        const spec = sanitizeCustomMapSpec({ width: pr.W, height: pr.H, redKeepX: wx, redKeepZ: wz });
+        window.__currentCustomMapSpec = spec;
+        const kxEl = document.getElementById("custom-keep-x");
+        const kzEl = document.getElementById("custom-keep-z");
+        const blueLbl = document.getElementById("custom-blue-keep-label");
+        if (kxEl) kxEl.value = spec.redKeepX;
+        if (kzEl) kzEl.value = spec.redKeepZ;
+        if (blueLbl) blueLbl.innerText = `Blue Keep: (${spec.redKeepX === 0 ? 0 : -spec.redKeepX}, ${spec.redKeepZ === 0 ? 0 : -spec.redKeepZ})`;
+        drawCustomMapPreview();
+        if (rebuildNow) {
+            setMapMode("custom", spec);
+            rebuildWorldPreview();
+        }
+    };
+    canvas.addEventListener("mousedown", (e) => {
+        dragging = true;
+        pickAtEvent(e, false);
+    });
+    window.addEventListener("mousemove", (e) => {
+        if (dragging) pickAtEvent(e, false);
+    });
+    window.addEventListener("mouseup", (e) => {
+        if (!dragging) return;
+        dragging = false;
+        pickAtEvent(e, true);
+    });
+})();
+document.getElementById("btn-map-code-apply")?.addEventListener("click", () => {
+    const mapInput = document.getElementById("map-code-input");
+    const raw = mapInput ? mapInput.value : "";
+    const parsed = parseMapCode(raw, currentMapMode, getCurrentCustomSpec());
+    setMapMode(parsed.mode, parsed.customSpec);
+    GameRNG.setSeed(parsed.seed, parsed.isCustom);
+    rebuildWorldPreview();
+});
+document.getElementById("map-code-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+        e.preventDefault();
+        const parsed = parseMapCode(e.target.value, currentMapMode, getCurrentCustomSpec());
+        setMapMode(parsed.mode, parsed.customSpec);
+        GameRNG.setSeed(parsed.seed, parsed.isCustom);
+        rebuildWorldPreview();
+    }
+});
+document.getElementById("btn-map-code-copy")?.addEventListener("click", (e) => {
+    const code = formatMapCode(currentMapMode, GameRNG.getSeed(), getCurrentCustomSpec());
+    copyTextToClipboardSafe(code, e.currentTarget, "Copy Code");
+});
+document.getElementById("btn-map-code-random")?.addEventListener("click", () => {
+    GameRNG.newRandomSeed();
+    rebuildWorldPreview();
+});
+document.getElementById("btn-pause-copy-code")?.addEventListener("click", (e) => {
+    const code = formatMapCode(currentMapMode, GameRNG.getSeed(), getCurrentCustomSpec());
+    copyTextToClipboardSafe(code, e.currentTarget, "Copy");
+});
+
 document.getElementById("btn-test-mode").addEventListener("click", () => {
     if (window.PvpNetwork) window.PvpNetwork.disconnect();
+    applyStartScreenMapSelectionIfPending();
     gameDifficulty = "test";
     hardBotWaveCount = 0;
     setLocalFaction("red");
-    resetFactionStates({ gold: 10000, food: 10000, wood: 10000, iron: 10000, stone: 10000, premium_food: 0, brew: 0, furniture: 0, gem: 0 });
+    resetFactionStates({ gold: 10000, food: 10000, wood: 10000, iron: 10000, stone: 10000, premium_food: 0, brew: 0, furniture: 0, gem: 0, fine_wares: 0 });
     document.getElementById("start-screen").style.display = "none";
+    syncMapCodeUI();
     createInitialBases();
     isGameStarted = true;
     startMusic();
 });
 document.getElementById("btn-easy-mode").addEventListener("click", () => {
     if (window.PvpNetwork) window.PvpNetwork.disconnect();
+    applyStartScreenMapSelectionIfPending();
     gameDifficulty = "easy";
     hardBotWaveCount = 1;
     setLocalFaction("red");
-    resetFactionStates({ gold: 100, food: 100, wood: 100, iron: 100, stone: 100, premium_food: 100, brew: 0, furniture: 0, gem: 0 });
+    resetFactionStates({ gold: 100, food: 100, wood: 100, iron: 100, stone: 100, premium_food: 100, brew: 0, furniture: 0, gem: 0, fine_wares: 0 });
     document.getElementById("start-screen").style.display = "none";
+    syncMapCodeUI();
     createInitialBases();
     isGameStarted = true;
     startMusic();
 });
 document.getElementById("btn-hard-mode").addEventListener("click", () => {
     if (window.PvpNetwork) window.PvpNetwork.disconnect();
+    applyStartScreenMapSelectionIfPending();
     gameDifficulty = "hard";
     hardBotWaveCount = 7;
     setLocalFaction("red");
-    resetFactionStates({ gold: 100, food: 100, wood: 100, iron: 100, stone: 100, premium_food: 100, brew: 0, furniture: 0, gem: 0 });
+    resetFactionStates({ gold: 100, food: 100, wood: 100, iron: 100, stone: 100, premium_food: 100, brew: 0, furniture: 0, gem: 0, fine_wares: 0 });
     document.getElementById("start-screen").style.display = "none";
+    syncMapCodeUI();
     createInitialBases();
     isGameStarted = true;
     startMusic();
 });
 document.getElementById("btn-medium-mode").addEventListener("click", () => {
     if (window.PvpNetwork) window.PvpNetwork.disconnect();
+    applyStartScreenMapSelectionIfPending();
     gameDifficulty = "medium";
     hardBotWaveCount = 3;
     setLocalFaction("red");
-    resetFactionStates({ gold: 100, food: 100, wood: 100, iron: 100, stone: 100, premium_food: 100, brew: 0, furniture: 0, gem: 0 });
+    resetFactionStates({ gold: 100, food: 100, wood: 100, iron: 100, stone: 100, premium_food: 100, brew: 0, furniture: 0, gem: 0, fine_wares: 0 });
     document.getElementById("start-screen").style.display = "none";
+    syncMapCodeUI();
     createInitialBases();
     isGameStarted = true;
     startMusic();
@@ -80,6 +456,16 @@ document.getElementById("volume-slider").addEventListener("input", (e) => {
         bgMusic.volume = vol;
     }
 });
+const sfxVolumeSliderEl = document.getElementById("sfx-volume-slider");
+if (sfxVolumeSliderEl) {
+    sfxVolumeSliderEl.value = window.SFX ? window.SFX.getVolume() : 0.65;
+    sfxVolumeSliderEl.addEventListener("input", (e) => {
+        if (window.SFX) window.SFX.setVolume(parseFloat(e.target.value));
+    });
+    sfxVolumeSliderEl.addEventListener("change", () => {
+        if (window.SFX) window.SFX.play("ui_click");
+    });
+}
 const missSettingEl = document.getElementById("miss-setting");
 if (missSettingEl) {
     missSettingEl.value = showMissIndicators ? "on" : "off";
@@ -133,7 +519,10 @@ function cacheBlueCastleSpawnTiles(cx, cz) {
     const tiles = [];
     for (let x = cx - 14; x <= cx + 14; x++) {
         for (let z = cz - 14; z <= cz + 14; z++) {
-            const gridIdx = (z + 150) * 300 + (x + 150);
+            const gx = x + MAP_HALF_W;
+            const gz = z + MAP_HALF_H;
+            if (gx < 0 || gx >= MAP_WIDTH || gz < 0 || gz >= MAP_HEIGHT) continue;
+            const gridIdx = gz * MAP_WIDTH + gx;
             if (pathGrid && pathGrid[gridIdx] !== null) continue;
             
             let blocked = false;
@@ -162,6 +551,23 @@ function cacheBlueCastleSpawnTiles(cx, cz) {
 
 function buildBotCastle(cx, cz) {
     createEntity("keep", "blue", cx, cz);
+    const pendingCastleMeshes = [];
+    const spawnCastleBlock = (type, bx, bz, wHeight, isOuter) => {
+        const e = createEntity(type, "blue", bx, bz, false, null, { skipInitialMesh: true });
+        e.height = wHeight;
+        e.originalHeight = wHeight;
+        e.exactHeight = wHeight;
+        if (type === "wall_column") {
+            e.blocks = [{hp:100}, {hp:100}, {hp:100}];
+        } else {
+            e.dimY = wHeight;
+        }
+        e.health = 100 * wHeight;
+        e.maxHp = 100 * wHeight;
+        e.maxHealth = 100 * wHeight;
+        e.isOuterWall = isOuter;
+        pendingCastleMeshes.push(e);
+    };
     // 3-thick towering walls
     const layers = [16, 17, 18];
     for (let layer of layers) {
@@ -169,96 +575,24 @@ function buildBotCastle(cx, cz) {
         const wHeight = 3;
         // Left wall
         for (let z = cz - layer; z <= cz + layer; z++) {
-            let e;
-            if (Math.abs(z - cz) <= 1) e = createEntity("gatehouse", "blue", cx - layer, z);
-            else e = createEntity("wall_column", "blue", cx - layer, z);
-            e.height = wHeight;
-            e.originalHeight = wHeight;
-            e.exactHeight = wHeight;
-            if (e.type === "wall_column") {
-                e.blocks = [{hp:100}, {hp:100}, {hp:100}];
-            } else {
-                e.dimY = wHeight;
-            }
-            e.health = 100 * wHeight;
-            e.maxHp = 100 * wHeight;
-            e.maxHealth = 100 * wHeight;
-            e.isOuterWall = isOuter;
-            scene.remove(e.mesh);
-            disposeHierarchy(e.mesh);
-            e.mesh = buildEntityMesh(e);
-            e.mesh.position.set(e.x, e.y, e.z);
-            scene.add(e.mesh);
+            spawnCastleBlock(Math.abs(z - cz) <= 1 ? "gatehouse" : "wall_column", cx - layer, z, wHeight, isOuter);
         }
         // Right wall
         for (let z = cz - layer; z <= cz + layer; z++) {
-            let e;
-            if (Math.abs(z - cz) <= 1) e = createEntity("gatehouse", "blue", cx + layer, z);
-            else e = createEntity("wall_column", "blue", cx + layer, z);
-            e.height = wHeight;
-            e.originalHeight = wHeight;
-            e.exactHeight = wHeight;
-            if (e.type === "wall_column") {
-                e.blocks = [{hp:100}, {hp:100}, {hp:100}];
-            } else {
-                e.dimY = wHeight;
-            }
-            e.health = 100 * wHeight;
-            e.maxHp = 100 * wHeight;
-            e.maxHealth = 100 * wHeight;
-            e.isOuterWall = isOuter;
-            scene.remove(e.mesh);
-            disposeHierarchy(e.mesh);
-            e.mesh = buildEntityMesh(e);
-            e.mesh.position.set(e.x, e.y, e.z);
-            scene.add(e.mesh);
+            spawnCastleBlock(Math.abs(z - cz) <= 1 ? "gatehouse" : "wall_column", cx + layer, z, wHeight, isOuter);
         }
         // Top wall
         for (let x = cx - layer + 1; x <= cx + layer - 1; x++) {
-            let e;
-            if (Math.abs(x - cx) <= 1) e = createEntity("gatehouse", "blue", x, cz - layer);
-            else e = createEntity("wall_column", "blue", x, cz - layer);
-            e.height = wHeight;
-            e.originalHeight = wHeight;
-            e.exactHeight = wHeight;
-            if (e.type === "wall_column") {
-                e.blocks = [{hp:100}, {hp:100}, {hp:100}];
-            } else {
-                e.dimY = wHeight;
-            }
-            e.health = 100 * wHeight;
-            e.maxHp = 100 * wHeight;
-            e.maxHealth = 100 * wHeight;
-            e.isOuterWall = isOuter;
-            scene.remove(e.mesh);
-            disposeHierarchy(e.mesh);
-            e.mesh = buildEntityMesh(e);
-            e.mesh.position.set(e.x, e.y, e.z);
-            scene.add(e.mesh);
+            spawnCastleBlock(Math.abs(x - cx) <= 1 ? "gatehouse" : "wall_column", x, cz - layer, wHeight, isOuter);
         }
         // Bottom wall
         for (let x = cx - layer + 1; x <= cx + layer - 1; x++) {
-            let e;
-            if (Math.abs(x - cx) <= 1) e = createEntity("gatehouse", "blue", x, cz + layer);
-            else e = createEntity("wall_column", "blue", x, cz + layer);
-            e.height = wHeight;
-            e.originalHeight = wHeight;
-            e.exactHeight = wHeight;
-            if (e.type === "wall_column") {
-                e.blocks = [{hp:100}, {hp:100}, {hp:100}];
-            } else {
-                e.dimY = wHeight;
-            }
-            e.health = 100 * wHeight;
-            e.maxHp = 100 * wHeight;
-            e.maxHealth = 100 * wHeight;
-            e.isOuterWall = isOuter;
-            scene.remove(e.mesh);
-            disposeHierarchy(e.mesh);
-            e.mesh = buildEntityMesh(e);
-            e.mesh.position.set(e.x, e.y, e.z);
-            scene.add(e.mesh);
+            spawnCastleBlock(Math.abs(x - cx) <= 1 ? "gatehouse" : "wall_column", x, cz + layer, wHeight, isOuter);
         }
+    }
+    rebuildBuildingGrid();
+    for (let i = 0; i < pendingCastleMeshes.length; i++) {
+        finalizeEntityMesh(pendingCastleMeshes[i]);
     }
     // 6 Houses (Left top and bottom)
     createEntity("house", "blue", cx - 8, cz - 8);
@@ -302,59 +636,43 @@ function buildBotCastle(cx, cz) {
 
 function buildHardBotCastle(cx, cz) {
     createEntity("keep", "blue", cx, cz);
+    const pendingCastleMeshes = [];
+    const spawnHardWall = (type, bx, bz, h, mat, armorVal, isOuter) => {
+        const e = createEntity(type, "blue", bx, bz, false, null, { skipInitialMesh: true });
+        e.material = mat;
+        e.armor = armorVal;
+        e.height = h; e.originalHeight = h; e.exactHeight = h;
+        if (type === "wall_column") {
+            const blocks = new Array(h);
+            for (let bi = 0; bi < h; bi++) blocks[bi] = { hp: 100 };
+            e.blocks = blocks;
+        } else {
+            e.dimY = h;
+        }
+        e.health = 100 * h; e.maxHp = 100 * h; e.maxHealth = 100 * h;
+        e.isOuterWall = isOuter;
+        pendingCastleMeshes.push(e);
+    };
     // 3-thick towering walls
     const layers = [16, 17, 18];
     const wHeight = 10;
     for (let layer of layers) {
         const isOuter = (layer === 18);
-        
         // Left wall
         for (let z = cz - layer; z <= cz + layer; z++) {
-            let e;
-            if (Math.abs(z - cz) <= 1) e = createEntity("gatehouse", "blue", cx - layer, z);
-            else e = createEntity("wall_column", "blue", cx - layer, z);
-            e.height = wHeight; e.originalHeight = wHeight; e.exactHeight = wHeight;
-            if (e.type === "wall_column") e.blocks = Array.from({length: wHeight}, () => ({hp:100}));
-            else e.dimY = wHeight;
-            e.health = 100 * wHeight; e.maxHp = 100 * wHeight; e.maxHealth = 100 * wHeight;
-            e.isOuterWall = isOuter;
-            scene.remove(e.mesh); disposeHierarchy(e.mesh); e.mesh = buildEntityMesh(e); e.mesh.position.set(e.x, e.y, e.z); scene.add(e.mesh);
+            spawnHardWall(Math.abs(z - cz) <= 1 ? "gatehouse" : "wall_column", cx - layer, z, wHeight, "stone", 9, isOuter);
         }
         // Right wall
         for (let z = cz - layer; z <= cz + layer; z++) {
-            let e;
-            if (Math.abs(z - cz) <= 1) e = createEntity("gatehouse", "blue", cx + layer, z);
-            else e = createEntity("wall_column", "blue", cx + layer, z);
-            e.height = wHeight; e.originalHeight = wHeight; e.exactHeight = wHeight;
-            if (e.type === "wall_column") e.blocks = Array.from({length: wHeight}, () => ({hp:100}));
-            else e.dimY = wHeight;
-            e.health = 100 * wHeight; e.maxHp = 100 * wHeight; e.maxHealth = 100 * wHeight;
-            e.isOuterWall = isOuter;
-            scene.remove(e.mesh); disposeHierarchy(e.mesh); e.mesh = buildEntityMesh(e); e.mesh.position.set(e.x, e.y, e.z); scene.add(e.mesh);
+            spawnHardWall(Math.abs(z - cz) <= 1 ? "gatehouse" : "wall_column", cx + layer, z, wHeight, "stone", 9, isOuter);
         }
         // Top wall
         for (let x = cx - layer + 1; x <= cx + layer - 1; x++) {
-            let e;
-            if (Math.abs(x - cx) <= 1) e = createEntity("gatehouse", "blue", x, cz - layer);
-            else e = createEntity("wall_column", "blue", x, cz - layer);
-            e.height = wHeight; e.originalHeight = wHeight; e.exactHeight = wHeight;
-            if (e.type === "wall_column") e.blocks = Array.from({length: wHeight}, () => ({hp:100}));
-            else e.dimY = wHeight;
-            e.health = 100 * wHeight; e.maxHp = 100 * wHeight; e.maxHealth = 100 * wHeight;
-            e.isOuterWall = isOuter;
-            scene.remove(e.mesh); disposeHierarchy(e.mesh); e.mesh = buildEntityMesh(e); e.mesh.position.set(e.x, e.y, e.z); scene.add(e.mesh);
+            spawnHardWall(Math.abs(x - cx) <= 1 ? "gatehouse" : "wall_column", x, cz - layer, wHeight, "stone", 9, isOuter);
         }
         // Bottom wall
         for (let x = cx - layer + 1; x <= cx + layer - 1; x++) {
-            let e;
-            if (Math.abs(x - cx) <= 1) e = createEntity("gatehouse", "blue", x, cz + layer);
-            else e = createEntity("wall_column", "blue", x, cz + layer);
-            e.height = wHeight; e.originalHeight = wHeight; e.exactHeight = wHeight;
-            if (e.type === "wall_column") e.blocks = Array.from({length: wHeight}, () => ({hp:100}));
-            else e.dimY = wHeight;
-            e.health = 100 * wHeight; e.maxHp = 100 * wHeight; e.maxHealth = 100 * wHeight;
-            e.isOuterWall = isOuter;
-            scene.remove(e.mesh); disposeHierarchy(e.mesh); e.mesh = buildEntityMesh(e); e.mesh.position.set(e.x, e.y, e.z); scene.add(e.mesh);
+            spawnHardWall(Math.abs(x - cx) <= 1 ? "gatehouse" : "wall_column", x, cz + layer, wHeight, "stone", 9, isOuter);
         }
     }
     
@@ -366,7 +684,7 @@ function buildHardBotCastle(cx, cz) {
         {x: cx + 18, z: cz + 18}
     ];
     corners.forEach(c => {
-        const t = createEntity("tower", "blue", c.x, c.z);
+        const t = createEntity("tower", "blue", c.x, c.z, false, null, { skipInitialMesh: true });
         t.material = "stone"; t.armor = 9; t.dimX = 9; t.dimZ = 9;
         t.dimY = 13; t.height = 13; t.radius = 4;
         t.footprint = [];
@@ -380,15 +698,15 @@ function buildHardBotCastle(cx, cz) {
         t.maxHealth = t.maxHp; t.health = t.maxHp;
         t.childTiles = [];
         t.footprint.forEach(p => {
-            const child = createEntity("tower_tile", "blue", p.x, p.z);
+            const child = createEntity("tower_tile", "blue", p.x, p.z, false, null, { skipInitialMesh: true });
             child.parentId = t.id; child.material = "stone"; child.dimX = 1; child.dimY = 13; child.dimZ = 1; child.height = 13;
             child.maxHealth = t.maxHp; child.health = t.maxHp;
-            scene.remove(child.mesh); disposeHierarchy(child.mesh); child.mesh = buildEntityMesh(child); child.mesh.position.set(child.x, child.y, child.z); scene.add(child.mesh);
+            pendingCastleMeshes.push(child);
             t.childTiles.push(child.id);
         });
-        scene.remove(t.mesh); disposeHierarchy(t.mesh); t.mesh = buildEntityMesh(t); t.mesh.position.set(t.x, t.y, t.z); scene.add(t.mesh);
-
-        // Add units to tower!
+        pendingCastleMeshes.push(t);
+        // Rebuild grid for this corner tower so units spawn at the exact rooftop height while preserving creation & RNG order
+        rebuildBuildingGrid();
         let spawnU = (type, wp, dx, dz, armorArr) => {
             let u = createEntity(type, "blue", c.x + dx, c.z + dz);
             u.y = 10000; u.y = getFloorHeight(u, u.x, u.z).y;
@@ -403,7 +721,7 @@ function buildHardBotCastle(cx, cz) {
     });
 
     // Central 20-high Tower for the King (3-wide)
-    const kt = createEntity("tower", "blue", cx, cz);
+    const kt = createEntity("tower", "blue", cx, cz, false, null, { skipInitialMesh: true });
     kt.material = "stone"; kt.armor = 9; kt.dimX = 3; kt.dimZ = 3;
     kt.dimY = 20; kt.height = 20; kt.radius = 1;
     kt.footprint = [];
@@ -417,47 +735,31 @@ function buildHardBotCastle(cx, cz) {
     kt.maxHealth = kt.maxHp; kt.health = kt.maxHp;
     kt.childTiles = [];
     kt.footprint.forEach(p => {
-        const child = createEntity("tower_tile", "blue", p.x, p.z);
+        const child = createEntity("tower_tile", "blue", p.x, p.z, false, null, { skipInitialMesh: true });
         child.parentId = kt.id; child.material = "stone"; child.dimX = 1; child.dimY = 20; child.dimZ = 1; child.height = 20;
         child.maxHealth = kt.maxHp; child.health = kt.maxHp;
-        scene.remove(child.mesh); disposeHierarchy(child.mesh); child.mesh = buildEntityMesh(child); child.mesh.position.set(child.x, child.y, child.z); scene.add(child.mesh);
+        pendingCastleMeshes.push(child);
         kt.childTiles.push(child.id);
     });
-    scene.remove(kt.mesh); disposeHierarchy(kt.mesh); kt.mesh = buildEntityMesh(kt); kt.mesh.position.set(kt.x, kt.y, kt.z); scene.add(kt.mesh);
+    pendingCastleMeshes.push(kt);
 
     // 1-high wooden fence 10 units away (layer 28) with gates!
     const fenceLayer = 28;
     for (let x = cx - fenceLayer; x <= cx + fenceLayer; x++) {
         for (let z of [cz - fenceLayer, cz + fenceLayer]) {
-            let e;
-            if (Math.abs(x - cx) <= 1) e = createEntity("gatehouse", "blue", x, z);
-            else e = createEntity("wall_column", "blue", x, z);
-            
-            e.material = "wood"; e.armor = 5; e.height = 1; e.originalHeight = 1; e.exactHeight = 1;
-            if (e.type === "wall_column") {
-                e.blocks = [{hp:100}];
-            } else {
-                e.dimY = 1;
-            }
-            e.health = 100; e.maxHp = 100; e.maxHealth = 100; e.isOuterWall = true;
-            scene.remove(e.mesh); disposeHierarchy(e.mesh); e.mesh = buildEntityMesh(e); e.mesh.position.set(e.x, e.y, e.z); scene.add(e.mesh);
+            spawnHardWall(Math.abs(x - cx) <= 1 ? "gatehouse" : "wall_column", x, z, 1, "wood", 5, true);
         }
     }
     for (let z = cz - fenceLayer + 1; z <= cz + fenceLayer - 1; z++) {
         for (let x of [cx - fenceLayer, cx + fenceLayer]) {
-            let e;
-            if (Math.abs(z - cz) <= 1) e = createEntity("gatehouse", "blue", x, z);
-            else e = createEntity("wall_column", "blue", x, z);
-            
-            e.material = "wood"; e.armor = 5; e.height = 1; e.originalHeight = 1; e.exactHeight = 1;
-            if (e.type === "wall_column") {
-                e.blocks = [{hp:100}];
-            } else {
-                e.dimY = 1;
-            }
-            e.health = 100; e.maxHp = 100; e.maxHealth = 100; e.isOuterWall = true;
-            scene.remove(e.mesh); disposeHierarchy(e.mesh); e.mesh = buildEntityMesh(e); e.mesh.position.set(e.x, e.y, e.z); scene.add(e.mesh);
+            spawnHardWall(Math.abs(z - cz) <= 1 ? "gatehouse" : "wall_column", x, z, 1, "wood", 5, true);
         }
+    }
+
+    // Build all castle meshes in one pass after buildingGrid is populated
+    rebuildBuildingGrid();
+    for (let i = 0; i < pendingCastleMeshes.length; i++) {
+        finalizeEntityMesh(pendingCastleMeshes[i]);
     }
 
     // 6 Houses (Left top and bottom)
@@ -483,7 +785,9 @@ function buildHardBotCastle(cx, cz) {
     const king = createEntity("king", "blue", cx, cz);
     king.y = 10000; king.y = getFloorHeight(king, king.x, king.z).y;
     king.mesh.position.set(king.x, king.y, king.z);
-    king.mesh.rotation.y = Math.atan2(-80 - king.x, -40 - king.z);
+    const redTarget = (typeof getMapModeConfig === "function") ? getMapModeConfig().redKeep : { x: -80, z: -40 };
+    king.rotationY = Math.atan2(redTarget.x - king.x, redTarget.z - king.z);
+    king.mesh.rotation.y = king.rotationY;
     king.speed = 0; // Lock the king in place so he doesn't wander off the tower
     
     const keepSpawns = [
@@ -524,18 +828,23 @@ function buildHardBotCastle(cx, cz) {
 
 function disposeHierarchy(node) {
     if (!node) return;
+    const sharedSet = window.__sharedGpuResources;
     node.traverse((child) => {
         if (child.isMesh || child.isSprite || child.isLine || child.isPoints) {
-            if (child.geometry) child.geometry.dispose();
+            if (child.geometry && (!sharedSet || !sharedSet.has(child.geometry))) {
+                child.geometry.dispose();
+            }
             if (child.material) {
                 if (Array.isArray(child.material)) {
                     child.material.forEach(mat => {
-                        if (mat.map) mat.map.dispose();
-                        mat.dispose();
+                        if (!mat) return;
+                        if (mat.map && (!sharedSet || !sharedSet.has(mat.map))) mat.map.dispose();
+                        if (!sharedSet || !sharedSet.has(mat)) mat.dispose();
                     });
                 } else {
-                    if (child.material.map) child.material.map.dispose();
-                    child.material.dispose();
+                    const mat = child.material;
+                    if (mat.map && (!sharedSet || !sharedSet.has(mat.map))) mat.map.dispose();
+                    if (!sharedSet || !sharedSet.has(mat)) mat.dispose();
                 }
             }
         }
@@ -543,6 +852,7 @@ function disposeHierarchy(node) {
 }
 
 function init() {
+    if (scene) return;
     const container = document.getElementById("game-container");
     // Create Scene
     scene = new THREE.Scene();
@@ -552,7 +862,7 @@ function init() {
     camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 1000);
     updateCameraPosition();
     // Create Renderer
-    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -648,13 +958,39 @@ function init() {
     directionalLight.shadow.camera.bottom = -d;
     directionalLight.shadow.bias = -0.0005;
     scene.add(directionalLight);
+    scene.add(directionalLight.target);
+    let _lastShadowHalfSpan = 120;
+    window.updateShadowCameraFrustum = function() {
+        if (!directionalLight || !directionalLight.shadow || typeof cameraLookAt === "undefined") return;
+        const zf = (typeof zoomFactor !== "undefined") ? zoomFactor : 1.0;
+        const halfSpan = Math.max(36, Math.min(120, Math.round(38 * zf)));
+        const worldSpan = halfSpan * 2.0;
+        const texel = worldSpan / 2048.0;
+        const focusY = (typeof getTerrainHeight === "function") ? getTerrainHeight(cameraLookAt.x, cameraLookAt.z) : (cameraLookAt.y || 0);
+        const snapX = Math.round(cameraLookAt.x / texel) * texel;
+        const snapZ = Math.round(cameraLookAt.z / texel) * texel;
+        directionalLight.target.position.set(snapX, focusY, snapZ);
+        directionalLight.target.updateMatrixWorld();
+        directionalLight.position.set(snapX + 50, focusY + 80, snapZ + 40);
+        if (Math.abs(halfSpan - _lastShadowHalfSpan) >= 2) {
+            _lastShadowHalfSpan = halfSpan;
+            const sc = directionalLight.shadow.camera;
+            sc.left = -halfSpan;
+            sc.right = halfSpan;
+            sc.top = halfSpan;
+            sc.bottom = -halfSpan;
+            sc.updateProjectionMatrix();
+        }
+    };
     // Build Terrain
+    if (typeof syncMinimapCanvasSize === "function") syncMinimapCanvasSize();
     buildTerrain();
     // Spawn Plentiful Resource Deposits (4-5 of each)
     spawnResourceDeposits();
     // (Bases are now created when the user clicks a difficulty button)
     // Setup Procedural Trees (add to entities as harvestable objects)
     growForest();
+    syncMapCodeUI();
     // Event Listeners
     window.addEventListener("resize", onWindowResize);
 
@@ -664,9 +1000,11 @@ if (minimapCanvas) {
         const rect = minimapCanvas.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
+        const rw = rect.width || minimapCanvas.width || 1;
+        const rh = rect.height || minimapCanvas.height || 1;
         
-        const worldX = (x / minimapCanvas.width) * 300 - 150;
-        const worldZ = (y / minimapCanvas.height) * 300 - 150;
+        const worldX = (x / rw) * MAP_WIDTH - MAP_HALF_W;
+        const worldZ = (y / rh) * MAP_HEIGHT - MAP_HALF_H;
         
         cameraLookAt.x = worldX;
         cameraLookAt.z = worldZ;
@@ -682,13 +1020,15 @@ if (minimapCanvas) {
     window.addEventListener("mousemove", (e) => {
         if (isMinimapDragging) {
             const rect = minimapCanvas.getBoundingClientRect();
+            const rw = rect.width || minimapCanvas.width || 1;
+            const rh = rect.height || minimapCanvas.height || 1;
             let x = e.clientX - rect.left;
             let y = e.clientY - rect.top;
-            x = Math.max(0, Math.min(x, minimapCanvas.width));
-            y = Math.max(0, Math.min(y, minimapCanvas.height));
+            x = Math.max(0, Math.min(x, rw));
+            y = Math.max(0, Math.min(y, rh));
             
-            const worldX = (x / minimapCanvas.width) * 300 - 150;
-            const worldZ = (y / minimapCanvas.height) * 300 - 150;
+            const worldX = (x / rw) * MAP_WIDTH - MAP_HALF_W;
+            const worldZ = (y / rh) * MAP_HEIGHT - MAP_HALF_H;
             
             cameraLookAt.x = worldX;
             cameraLookAt.z = worldZ;
@@ -795,7 +1135,7 @@ if (minimapCanvas) {
     civilianKeys.forEach(k => {
         document.getElementById(`btn-build-${k}`).addEventListener("click", () => startPlacement(k));
     });
-    const luxuryKeys = ["bakery", "brewery", "carpenter", "jeweler"];
+    const luxuryKeys = ["bakery", "brewery", "carpenter", "jeweler", "whitesmith"];
     luxuryKeys.forEach(k => {
         document.getElementById(`btn-build-${k}`).addEventListener("click", () => startPlacement(k));
     });
@@ -852,9 +1192,8 @@ function buildTerrain() {
         disposeHierarchy(terrainMesh);
         terrainMesh = null;
     }
-    const size = 300;
-    const segments = 100;
-    const geometry = new THREE.PlaneGeometry(size, size, segments, segments);
+    const cfg = getMapModeConfig();
+    const geometry = new THREE.PlaneGeometry(MAP_WIDTH, MAP_HEIGHT, cfg.terrainSegX, cfg.terrainSegZ);
     const pos = geometry.attributes.position;
     for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i);
@@ -913,7 +1252,7 @@ function buildTerrain() {
     const texture = new THREE.CanvasTexture(canvas);
     texture.wrapS = THREE.RepeatWrapping;
     texture.wrapT = THREE.RepeatWrapping;
-    texture.repeat.set(15, 15);
+    texture.repeat.set(cfg.textureRepeatX, cfg.textureRepeatZ);
     const material = new THREE.MeshStandardMaterial({
         map: texture,
         roughness: 0.9,
@@ -942,13 +1281,19 @@ function spawnResourceDeposits() {
         { type: "stone",   color: 0x78909c, radius: 4,  count: 6 }, // slate grey
         { type: "gold",    color: 0xffb300, radius: 3.5, count: 6 }  // glittering gold
     ];
+    const mapCfg = getMapModeConfig();
     configs.forEach(cfg => {
+        let attempts = 0;
         for (let i = 0; i < cfg.count; i += 2) {
-            // Distribute widely across map boundaries (between -120 and 120)
-            let x = (GameRNG.deposits.next() - 0.5) * 220;
-            let z = (GameRNG.deposits.next() - 0.5) * 220;
-            // Do not spawn immediately adjacent to Red Keep (-80, -40) or Blue Keep (80, 40)
-            if (Math.hypot(x - (-80), z - (-40)) < 30.0 || Math.hypot(x - 80, z - 40) < 30.0) {
+            attempts++;
+            // Distribute widely across map boundaries
+            let x = (GameRNG.deposits.next() - 0.5) * mapCfg.depositSpanX;
+            let z = (GameRNG.deposits.next() - 0.5) * mapCfg.depositSpanZ;
+            // Do not spawn immediately adjacent to Red Keep or Blue Keep
+            if (attempts < 300 && (
+                Math.hypot(x - mapCfg.redKeep.x, z - mapCfg.redKeep.z) < 30.0 ||
+                Math.hypot(x - mapCfg.blueKeep.x, z - mapCfg.blueKeep.z) < 30.0
+            )) {
                 i -= 2;
                 continue;
             }
@@ -970,8 +1315,8 @@ function spawnResourceDeposits() {
             });
         }
     });
-    // Spawn starting deposits for Red Keep (-80, -40) and Blue Keep (80, 40)
-    const keeps = [ {x: -80, z: -40}, {x: 80, z: 40} ];
+    // Spawn starting deposits for Red Keep and Blue Keep
+    const keeps = [ mapCfg.redKeep, mapCfg.blueKeep ];
     keeps.forEach(keep => {
         const startDeps = [
             { type: "gold", color: 0xffb300 },
@@ -997,6 +1342,8 @@ function spawnResourceDeposits() {
             });
         });
     });
+    window.minimapTerrainDirty = true;
+    window.minimapBgDirty = true;
 }
 function createDepositMesh(x, z, radius, color) {
     const geo = new THREE.CircleGeometry(radius, 16);
@@ -1032,111 +1379,165 @@ function isBuildingOnResource(bx, bz, bRadius, resourceType) {
 // --- PROCEDURAL TREES (WOOD RESOURCE) ---
 function growForest() {
     GameRNG.resetStream("forest");
+    const mapCfg = getMapModeConfig();
     const forbiddenRadius = 15;
-    const mapSize = 120;
+    const halfX = mapCfg.forestHalfX;
+    const halfZ = mapCfg.forestHalfZ;
     const treeCoords = [];
     // Scattered trees (mirrored, so we generate half)
     for (let i = 0; i < 40; i++) {
-        let x = (GameRNG.forest.next() - 0.5) * mapSize * 2;
-        let z = (GameRNG.forest.next() - 0.5) * mapSize * 2;
+        let x = (GameRNG.forest.next() - 0.5) * halfX * 2;
+        let z = (GameRNG.forest.next() - 0.5) * halfZ * 2;
         treeCoords.push({ x: x, z: z });
         treeCoords.push({ x: -x, z: -z });
     }
     // Forest clusters (mirrored, so we generate half)
     const forestCount = 5;
     for (let f = 0; f < forestCount; f++) {
-        let fx = (GameRNG.forest.next() - 0.5) * mapSize * 2;
-        let fz = (GameRNG.forest.next() - 0.5) * mapSize * 2;
+        let fx = (GameRNG.forest.next() - 0.5) * halfX * 2;
+        let fz = (GameRNG.forest.next() - 0.5) * halfZ * 2;
         for (let t = 0; t < 25; t++) {
             const angle = GameRNG.forest.next() * Math.PI * 2;
             const r = GameRNG.forest.next() * GameRNG.forest.next() * 18;
-            let tx = Math.max(-mapSize, Math.min(mapSize, fx + Math.cos(angle) * r));
-            let tz = Math.max(-mapSize, Math.min(mapSize, fz + Math.sin(angle) * r));
+            let tx = Math.max(-halfX, Math.min(halfX, fx + Math.cos(angle) * r));
+            let tz = Math.max(-halfZ, Math.min(halfZ, fz + Math.sin(angle) * r));
             treeCoords.push({ x: tx, z: tz });
             treeCoords.push({ x: -tx, z: -tz });
         }
     }
-    // Shared Geometries & Materials for performance
-    const sharedTrunkGeo = new THREE.CylinderGeometry(0.18, 0.25, 1.8, 5);
-    const sharedTrunkMat = new THREE.MeshStandardMaterial({ color: 0x5d4037, roughness: 0.9 });
-    const sharedConeMat = new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 0.85, flatShading: true });
-    const sharedCone1Geo = new THREE.ConeGeometry(0.8, 1.5, 5);
-    const sharedCone2Geo = new THREE.ConeGeometry(0.6, 1.2, 5);
-    treeCoords.forEach(coord => {
-        let x = coord.x;
-        let z = coord.z;
-        const distToRed = Math.hypot(x - (-80), z - (-40));
-        const distToBlue = Math.hypot(x - 80, z - 40);
-        if (distToRed < forbiddenRadius || distToBlue < forbiddenRadius) {
-            return;
+    if (window.__forestInstancedMesh) {
+        if (window.__forestInstancedMesh.parent) window.__forestInstancedMesh.parent.remove(window.__forestInstancedMesh);
+        window.__forestInstancedMesh = null;
+    }
+    const validTreeCoords = [];
+    for (let i = 0; i < treeCoords.length; i++) {
+        const coord = treeCoords[i];
+        const distToRed = Math.hypot(coord.x - mapCfg.redKeep.x, coord.z - mapCfg.redKeep.z);
+        const distToBlue = Math.hypot(coord.x - mapCfg.blueKeep.x, coord.z - mapCfg.blueKeep.z);
+        if (distToRed < forbiddenRadius || distToBlue < forbiddenRadius) continue;
+        validTreeCoords.push(coord);
+    }
+
+    if (validTreeCoords.length > 0) {
+        const sharedTrunkGeo = getSharedGeo('CylinderGeometry', 0.18, 0.25, 1.8, 5);
+        const sharedCone1Geo = getSharedGeo('ConeGeometry', 0.8, 1.5, 5);
+        const sharedCone2Geo = getSharedGeo('ConeGeometry', 0.6, 1.2, 5);
+        const mergedTreeGeo = mergeStaticGeometries([
+            { geometry: sharedTrunkGeo, position: [0, 0.9, 0], color: 0x5d4037 },
+            { geometry: sharedCone1Geo, position: [0, 1.9, 0], color: 0x2e7d32 },
+            { geometry: sharedCone2Geo, position: [0, 2.7, 0], color: 0x2e7d32 }
+        ]);
+        const treeInstMat = registerSharedGpuResource(new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            roughness: 0.88,
+            flatShading: true
+        }));
+        const forestInstMesh = new THREE.InstancedMesh(mergedTreeGeo, treeInstMat, validTreeCoords.length);
+        forestInstMesh.castShadow = true;
+        forestInstMesh.receiveShadow = true;
+        forestInstMesh.frustumCulled = false;
+        forestInstMesh.raycast = typeof _noopRaycast === "function" ? _noopRaycast : function() {};
+
+        const hitGeo = getSharedGeo('CylinderGeometry', 0.65, 0.75, 3.8, 6);
+        const hitMat = getSharedHiddenHitboxMaterial();
+        const dummyMat = new THREE.Matrix4();
+        for (let idx = 0; idx < validTreeCoords.length; idx++) {
+            const x = validTreeCoords[idx].x;
+            const z = validTreeCoords[idx].z;
+            const y = getTerrainHeight(x, z);
+            dummyMat.makeTranslation(x, y, z);
+            forestInstMesh.setMatrixAt(idx, dummyMat);
+
+            const treeGroup = new THREE.Group();
+            const hitBox = new THREE.Mesh(hitGeo, hitMat);
+            hitBox.position.y = 1.9;
+            treeGroup.add(hitBox);
+            treeGroup.position.set(x, y, z);
+            scene.add(treeGroup);
+
+            const id = nextEntityId++;
+            const treeEntity = {
+                id: id,
+                type: "tree",
+                faction: "neutral",
+                baseSpeed: 0,
+                x: x,
+                z: z,
+                y: y,
+                radius: 0.5,
+                height: 3.2,
+                health: 400,
+                maxHealth: 400,
+                armor: 5,
+                state: "idle",
+                isSimHidden: false,
+                mesh: treeGroup,
+                _forestInstanceId: idx
+            };
+            setMeshUserDataRef(treeGroup, "entity", treeEntity);
+            entities.push(treeEntity);
+            entityById.set(treeEntity.id, treeEntity);
+            enqueuePendingStaticEntity(treeEntity);
         }
-        const y = getTerrainHeight(x, z);
-        // Tree group mesh
-        const treeGroup = new THREE.Group();
-        // Trunk
-        const trunk = new THREE.Mesh(sharedTrunkGeo, sharedTrunkMat);
-        trunk.position.y = 0.9;
-        trunk.castShadow = true;
-        trunk.receiveShadow = true;
-        treeGroup.add(trunk);
-        // Foliage
-        const cone1 = new THREE.Mesh(sharedCone1Geo, sharedConeMat);
-        cone1.position.y = 1.9;
-        cone1.castShadow = true;
-        treeGroup.add(cone1);
-        const cone2 = new THREE.Mesh(sharedCone2Geo, sharedConeMat);
-        cone2.position.y = 2.7;
-        cone2.castShadow = true;
-        treeGroup.add(cone2);
-        treeGroup.position.set(x, y, z);
-        scene.add(treeGroup);
-        // Register tree as harvestable static entity
-        const id = nextEntityId++;
-        const treeEntity = {
-            id: id,
-            type: "tree",
-            faction: "neutral",
-            x: x,
-            z: z,
-            y: y,
-            radius: 0.5,
-            height: 3.2,
-            health: 400,
-            maxHealth: 400,
-            armor: 5,
-            state: "idle",
-            mesh: treeGroup
-        };
-        entities.push(treeEntity);
-    });
+        forestInstMesh.instanceMatrix.needsUpdate = true;
+        scene.add(forestInstMesh);
+        window.__forestInstancedMesh = forestInstMesh;
+    }
 }
 // --- CREATE INITIAL BASES ---
 function createInitialBases() {
+    if (!scene) init();
     GameRNG.resetSimulation();
+    const mapCfg = getMapModeConfig();
     // Red Base (Player 1)
-    const redKeepX = -80;
-    const redKeepZ = -40;
+    const redKeepX = mapCfg.redKeep.x;
+    const redKeepZ = mapCfg.redKeep.z;
     const redKeepY = getTerrainHeight(redKeepX, redKeepZ);
     const redKeep = createEntity("keep", "red", redKeepX, redKeepZ);
-    // Spawn red King
-    createEntity("king", "red", redKeepX + 5, redKeepZ + 5);
-    // Blue Base (Player 2 or AI)
-    const blueKeepX = 80;
-    const blueKeepZ = 40;
+    // Blue Base coords
+    const blueKeepX = mapCfg.blueKeep.x;
+    const blueKeepZ = mapCfg.blueKeep.z;
     const blueKeepY = getTerrainHeight(blueKeepX, blueKeepZ);
+    const redFlipped = (currentMapMode === "custom" && redKeepX > blueKeepX);
+    if (redFlipped) {
+        redKeep.rotationY = Math.PI;
+        redKeep.mesh.rotation.y = Math.PI;
+    }
+    const inwardSignX = redKeepX <= blueKeepX ? 1 : -1;
+    const inwardSignZ = redKeepZ <= blueKeepZ ? 1 : -1;
+    // Spawn red King
+    if (currentMapMode === "custom") {
+        createEntity("king", "red", redKeepX + inwardSignX * 5, redKeepZ + inwardSignZ * 5);
+    } else {
+        createEntity("king", "red", redKeepX + 5, redKeepZ + 5);
+    }
     if (gameDifficulty === "pvp") {
         const blueKeep = createEntity("keep", "blue", blueKeepX, blueKeepZ);
-        blueKeep.mesh.rotation.y = Math.PI; // Flip door toward map center (symmetric with Red Keep)
-        createEntity("king", "blue", blueKeepX - 5, blueKeepZ - 5);
+        if (!redFlipped) {
+            blueKeep.rotationY = Math.PI;
+            blueKeep.mesh.rotation.y = Math.PI; // Flip door toward map center (symmetric with Red Keep)
+        }
+        if (currentMapMode === "custom") {
+            createEntity("king", "blue", blueKeepX - inwardSignX * 5, blueKeepZ - inwardSignZ * 5);
+        } else {
+            createEntity("king", "blue", blueKeepX - 5, blueKeepZ - 5);
+        }
     } else if (gameDifficulty === "hard") {
         buildHardBotCastle(blueKeepX, blueKeepZ);
     } else if (gameDifficulty !== "test") {
         buildBotCastle(blueKeepX, blueKeepZ);
     } else {
         const blueKeep = createEntity("keep", "blue", blueKeepX, blueKeepZ);
-        blueKeep.mesh.rotation.y = Math.PI; // Flip door to the left side
+        if (!redFlipped) {
+            blueKeep.rotationY = Math.PI;
+            blueKeep.mesh.rotation.y = Math.PI; // Flip door to the left side
+        }
         // Spawn blue King
-        createEntity("king", "blue", blueKeepX - 5, blueKeepZ - 5);
+        if (currentMapMode === "custom") {
+            createEntity("king", "blue", blueKeepX - inwardSignX * 5, blueKeepZ - inwardSignZ * 5);
+        } else {
+            createEntity("king", "blue", blueKeepX - 5, blueKeepZ - 5);
+        }
         cacheBlueCastleSpawnTiles(blueKeepX, blueKeepZ);
     }
     
@@ -1145,10 +1546,29 @@ function createInitialBases() {
         const playerKing = entities.find(e => e.type === "king" && e.faction === "red");
         if (playerKing) {
             for (let i = 0; i < 10; i++) {
-                const angle = GameRNG.sim.angle();
-                const dist = 150 + GameRNG.sim.next() * 10;
-                const ax = redKeepX + Math.cos(angle) * dist;
-                const az = redKeepZ + Math.sin(angle) * dist;
+                let ax, az;
+                if (currentMapMode === "lane") {
+                    const dist = 150 + GameRNG.sim.next() * 10;
+                    ax = Math.min(MAP_HALF_W - 10, redKeepX + dist);
+                    az = Math.max(-(MAP_HALF_H - 6), Math.min(MAP_HALF_H - 6, GameRNG.sim.centered(MAP_HEIGHT - 16)));
+                } else if (currentMapMode === "custom") {
+                    const dxK = blueKeepX - redKeepX;
+                    const dzK = blueKeepZ - redKeepZ;
+                    const keepDist = Math.max(1, Math.hypot(dxK, dzK));
+                    const dirX = dxK / keepDist;
+                    const dirZ = dzK / keepDist;
+                    const perpX = -dirZ;
+                    const perpZ = dirX;
+                    const fwdDist = Math.min(150 + GameRNG.sim.next() * 10, Math.max(30, keepDist * 0.72));
+                    const latSpread = GameRNG.sim.centered(Math.max(24, Math.min(MAP_WIDTH, MAP_HEIGHT) - 16));
+                    ax = Math.max(-(MAP_HALF_W - 6), Math.min(MAP_HALF_W - 6, redKeepX + dirX * fwdDist + perpX * latSpread));
+                    az = Math.max(-(MAP_HALF_H - 6), Math.min(MAP_HALF_H - 6, redKeepZ + dirZ * fwdDist + perpZ * latSpread));
+                } else {
+                    const angle = GameRNG.sim.angle();
+                    const dist = 150 + GameRNG.sim.next() * 10;
+                    ax = redKeepX + Math.cos(angle) * dist;
+                    az = redKeepZ + Math.sin(angle) * dist;
+                }
                 
                 const assassin = createEntity("soldier", "blue", ax, az);
                 if (assassin) {

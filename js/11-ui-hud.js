@@ -10,12 +10,14 @@ function getLedger(faction) {
         brew: { actual: fRes.brew || 0, spendable: fRes.brew || 0, limbo: 0 },
         furniture: { actual: fRes.furniture || 0, spendable: fRes.furniture || 0, limbo: 0 },
         gem: { actual: fRes.gem || 0, spendable: fRes.gem || 0, limbo: 0 },
+        fine_wares: { actual: fRes.fine_wares || 0, spendable: fRes.fine_wares || 0, limbo: 0 },
         gold: { actual: fRes.gold, spendable: fRes.gold, limbo: 0 },
         iron: { actual: fRes.iron, spendable: fRes.iron, limbo: 0 }
     };
-    let totalNeeded = { wood: 0, stone: 0, food: 0, premium_food: 0, brew: 0, gold: 0, iron: 0, furniture: 0, gem: 0 };
-    let alreadyCarried = { wood: 0, stone: 0, food: 0, premium_food: 0, brew: 0, gold: 0, iron: 0, furniture: 0, gem: 0 };
-    entities.forEach(e => {
+    let totalNeeded = { wood: 0, stone: 0, food: 0, premium_food: 0, brew: 0, gold: 0, iron: 0, furniture: 0, gem: 0, fine_wares: 0 };
+    let alreadyCarried = { wood: 0, stone: 0, food: 0, premium_food: 0, brew: 0, gold: 0, iron: 0, furniture: 0, gem: 0, fine_wares: 0 };
+    for (let i = 0; i < entities.length; i++) {
+        const e = entities[i];
         if (e.faction === fac && e.state !== "dead") {
             if (e.isPlanned) {
                 let rType = e.material || ((e.type === "wall_column" || e.type === "gatehouse" || e.type === "wall_ramp") ? "stone" : "wood");
@@ -29,26 +31,62 @@ function getLedger(faction) {
                 }
             } else if (e.type === "peasant") {
                 if (e.payloadAmount > 0 && e.payloadResource) {
-                    if (ledger[e.payloadResource]) {
-                        ledger[e.payloadResource].limbo += e.payloadAmount;
+                    const pKey = e.payloadResource.toLowerCase().replace(/\s+/g, "_");
+                    if (ledger[pKey]) {
+                        ledger[pKey].limbo += e.payloadAmount;
                         if (e.state === "constructing_delivering" && e.workerBuilding && e.workerBuilding.isPlanned) {
-                            alreadyCarried[e.payloadResource] += e.payloadAmount;
+                            alreadyCarried[pKey] += e.payloadAmount;
                         }
                     }
                 }
             }
         }
-    });
+    }
     for (let r in ledger) {
         ledger[r].spendable = Math.max(0, ledger[r].actual - Math.max(0, totalNeeded[r] - alreadyCarried[r]));
     }
     return ledger;
 }
+const _HUD_NON_RAW_KEYS = ["Spear", "Pike", "Halberd", "Poleaxe", "Axe", "Sword", "Mace", "Short Bow", "Longbow", "Crossbow", "cloth", "leather", "chain", "plate", "horse"];
+const _uiDomCache = {};
+let _uiTooltipHoverBound = false;
+function _getUiEl(id) {
+    let el = _uiDomCache[id];
+    if (!el || !el.isConnected) {
+        el = document.getElementById(id);
+        _uiDomCache[id] = el;
+    }
+    return el;
+}
+function _ensureUiTooltipListeners() {
+    if (_uiTooltipHoverBound) return;
+    _uiTooltipHoverBound = true;
+    const tooltipIds = ["keep-inv-tooltip", "pop-tooltip", "horses-tooltip", "army-tooltip", "siege-tooltip", "global-inv-tooltip"];
+    for (let i = 0; i < tooltipIds.length; i++) {
+        const tip = _getUiEl(tooltipIds[i]);
+        if (tip && tip.parentElement && !tip.parentElement._uiHoverBound) {
+            tip.parentElement._uiHoverBound = true;
+            tip.parentElement.addEventListener("mouseenter", () => {
+                window._lastForceUiMs = 0;
+                forceUpdateUI();
+                window.uiNeedsUpdate = false;
+                window._lastForceUiMs = performance.now();
+            });
+        }
+    }
+}
+function _isTooltipVisible(tooltipId) {
+    const tip = _getUiEl(tooltipId);
+    if (!tip || !tip.parentElement) return false;
+    try { return tip.parentElement.matches(":hover"); } catch (_) { return true; }
+}
 function forceUpdateUI() {
+    window._lastForceUiMs = performance.now();
+    _ensureUiTooltipListeners();
     const viewFac = localFaction;
     syncLocalFactionAliases();
     const mktCost = getEffectiveBuildingCost("market", viewFac);
-    const mktBtn = document.getElementById("btn-build-market");
+    const mktBtn = _getUiEl("btn-build-market");
     if (mktBtn) {
         mktBtn.title = (mktCost.cost === 0 && mktCost.goldCost === 0)
             ? "Cost: Free (First Market)! Trade resources for Gold."
@@ -56,49 +94,145 @@ function forceUpdateUI() {
     }
     const localKeep = window.__gameStateCache ? (viewFac === "red" ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : entities.find(e => e.type === "keep" && e.faction === viewFac && !e.isPlanned && e.state !== "dead");
     const localHouses = window.__gameStateCache ? (viewFac === "red" ? window.__gameStateCache.redHouses : window.__gameStateCache.blueHouses) : entities.filter(e => e.type === "house" && e.faction === viewFac && e.state !== "dead");
-    let cap = localKeep ? BUILDING_TYPES.keep.peasantCap : 0;
-    localHouses.forEach(() => { cap += BUILDING_TYPES.house.peasantCap; });
+    const cap = (localKeep ? BUILDING_TYPES.keep.peasantCap : 0) + (localHouses.length * BUILDING_TYPES.house.peasantCap);
+
+    // Single-pass scan for ledger, population, market inventory, peasants, military, siege, horses, and barracks gear
+    const fRes = getFactionResources(viewFac);
+    const ledger = {
+        wood: { actual: fRes.wood, spendable: fRes.wood, limbo: 0 },
+        stone: { actual: fRes.stone, spendable: fRes.stone, limbo: 0 },
+        food: { actual: fRes.food, spendable: fRes.food, limbo: 0 },
+        premium_food: { actual: fRes.premium_food, spendable: fRes.premium_food, limbo: 0 },
+        brew: { actual: fRes.brew || 0, spendable: fRes.brew || 0, limbo: 0 },
+        furniture: { actual: fRes.furniture || 0, spendable: fRes.furniture || 0, limbo: 0 },
+        gem: { actual: fRes.gem || 0, spendable: fRes.gem || 0, limbo: 0 },
+        fine_wares: { actual: fRes.fine_wares || 0, spendable: fRes.fine_wares || 0, limbo: 0 },
+        gold: { actual: fRes.gold, spendable: fRes.gold, limbo: 0 },
+        iron: { actual: fRes.iron, spendable: fRes.iron, limbo: 0 }
+    };
+    const totalNeeded = { wood: 0, stone: 0, food: 0, premium_food: 0, brew: 0, gold: 0, iron: 0, furniture: 0, gem: 0, fine_wares: 0 };
+    const alreadyCarried = { wood: 0, stone: 0, food: 0, premium_food: 0, brew: 0, gold: 0, iron: 0, furniture: 0, gem: 0, fine_wares: 0 };
     let currentPop = 0;
-    entities.forEach(ent => {
-        if (ent.faction === viewFac && ent.state !== "dead") {
-            if (ent.homeBuilding) currentPop++;
-            if (ent.homeBuildings) currentPop += ent.homeBuildings.length;
+    let totalPeasants = 0;
+    let idlePeasants = 0;
+    let constructingPeasants = 0;
+    let siegePilots = 0;
+    let militarySoldiersCount = 0;
+    let armyHorses = 0;
+    let ecoHorses = 0;
+    let siegeCount = 0;
+    const armyTypes = {};
+    const siegeTypes = {};
+    const mktNonRawTotals = { "Spear": 0, "Pike": 0, "Halberd": 0, "Poleaxe": 0, "Axe": 0, "Sword": 0, "Mace": 0, "Short Bow": 0, "Longbow": 0, "Crossbow": 0, "cloth": 0, "leather": 0, "chain": 0, "plate": 0, "horse": 0 };
+    const globalInv = { "Spear": 0, "Pike": 0, "Halberd": 0, "Poleaxe": 0, "Axe": 0, "Sword": 0, "Mace": 0, "Short Bow": 0, "Longbow": 0, "Crossbow": 0, "cloth": 0, "leather": 0, "chain": 0, "plate": 0 };
+    let hasBarracks = false;
+
+    for (let i = 0; i < entities.length; i++) {
+        const e = entities[i];
+        if (e.faction !== viewFac) continue;
+        const t = e.type;
+        if (t === "barracks" && e.inventory) {
+            hasBarracks = true;
+            for (let key in e.inventory) {
+                globalInv[key] = (globalInv[key] || 0) + e.inventory[key];
+            }
         }
-    });
-    // Sync Resource Numbers
-    const ledger = getLedger(viewFac);
-    // Update Market Panel Quantities
-    const marketList = document.getElementById("market-list");
-    if (marketList) {
-        Object.keys(ledger).forEach(res => {
-            const el = document.getElementById("mkt-inv-" + res.replace(/\s+/g, "_"));
+        if (t === "loadhouse" && e.hasHorse && !e.isDead) {
+            ecoHorses++;
+        }
+        if (t === "peasant" && e.state === "siege_pilot") {
+            siegePilots++;
+        }
+        if (e.state === "dead") continue;
+
+        if (e.isPlanned) {
+            const rType = e.material || ((t === "wall_column" || t === "gatehouse" || t === "wall_ramp") ? "stone" : "wood");
+            if (ledger[rType]) {
+                ledger[rType].limbo += (e.resourcesDelivered || 0);
+                totalNeeded[rType] += (e.resourcesNeededTotal || 0) - (e.resourcesDelivered || 0);
+            }
+            if (e.goldCost && ledger.gold) {
+                ledger.gold.limbo += (e.goldDelivered || 0);
+                totalNeeded.gold += e.goldCost - (e.goldDelivered || 0);
+            }
+        } else if (t === "peasant") {
+            if (e.payloadAmount > 0 && e.payloadResource) {
+                const pKey = e.payloadResource.toLowerCase().replace(/\s+/g, "_");
+                if (ledger[pKey]) {
+                    ledger[pKey].limbo += e.payloadAmount;
+                    if (e.state === "constructing_delivering" && e.workerBuilding && e.workerBuilding.isPlanned) {
+                        alreadyCarried[pKey] += e.payloadAmount;
+                    }
+                }
+            }
+        }
+
+        if (e.homeBuilding) currentPop++;
+        if (e.homeBuildings) currentPop += e.homeBuildings.length;
+
+        if (t === "peasant") {
+            if (e.state !== "siege_pilot") {
+                totalPeasants++;
+                if (e.state === "wander" || e.state === "going_home" || e.state === "idle") {
+                    idlePeasants++;
+                } else if (e.state === "building" || e.state === "delivering_wood" || e.state === "delivering_stone") {
+                    constructingPeasants++;
+                }
+            }
+        } else if (t === "soldier") {
+            militarySoldiersCount++;
+            const wt = e.weapon || "Unarmed";
+            armyTypes[wt] = (armyTypes[wt] || 0) + 1;
+            if (e.hasHorse) armyHorses++;
+        } else if (typeof t === "string" && t.startsWith("siege_")) {
+            siegeCount++;
+            const typeName = t.replace("siege_", "").replace("_", " ").replace(/\b\w/g, l => l.toUpperCase());
+            siegeTypes[typeName] = (siegeTypes[typeName] || 0) + 1;
+        } else if (t === "barracks" && !e.isPlanned && e.inventory) {
+            for (let k = 0; k < 14; k++) {
+                const rk = _HUD_NON_RAW_KEYS[k];
+                mktNonRawTotals[rk] += (e.inventory[rk] || 0);
+            }
+        } else if (t === "stables" && !e.isPlanned && e.inventory) {
+            mktNonRawTotals.horse += (e.inventory.horse || 0);
+        }
+    }
+    for (let r in ledger) {
+        ledger[r].spendable = Math.max(0, ledger[r].actual - Math.max(0, totalNeeded[r] - alreadyCarried[r]));
+    }
+    if (!hasBarracks) {
+        const pool = getFactionStartingPool(viewFac);
+        for (let key in pool) {
+            globalInv[key] = pool[key];
+        }
+    }
+
+    // Update Market Panel Quantities only when visible
+    const marketPanel = _getUiEl("market-panel");
+    const marketList = _getUiEl("market-list");
+    if (marketList && (!marketPanel || marketPanel.style.display !== "none")) {
+        for (let res in ledger) {
+            const el = _getUiEl("mkt-inv-" + res.replace(/\s+/g, "_"));
             if (el) {
                 el.innerText = "(" + ledger[res].spendable + ")";
             }
-        });
-        const nonRawKeys = ["Spear", "Pike", "Halberd", "Poleaxe", "Axe", "Sword", "Mace", "Short Bow", "Longbow", "Crossbow", "cloth", "leather", "chain", "plate", "horse"];
-        nonRawKeys.forEach(res => {
-            const el = document.getElementById("mkt-inv-" + res.replace(/\s+/g, "_"));
+        }
+        for (let k = 0; k < _HUD_NON_RAW_KEYS.length; k++) {
+            const res = _HUD_NON_RAW_KEYS[k];
+            const el = _getUiEl("mkt-inv-" + res.replace(/\s+/g, "_"));
             if (el) {
-                let targetType = res === "horse" ? "stables" : "barracks";
-                let available = 0;
-                entities.forEach(e => {
-                    if (e.type === targetType && e.faction === viewFac && e.state !== "dead" && !e.isPlanned) {
-                        available += (e.inventory[res] || 0);
-                    }
-                });
-                el.innerText = "(" + available + ")";
+                el.innerText = "(" + mktNonRawTotals[res] + ")";
             }
-        });
+        }
     }
 
-    const elGold = document.getElementById("res-gold");
+    const elGold = _getUiEl("res-gold");
     if (elGold) {
         elGold.innerText = ledger.gold.spendable;
         elGold.parentElement.title = `Gold (Used for training units)\nSpendable: ${ledger.gold.spendable} | Actual: ${ledger.gold.actual} | Limbo: ${ledger.gold.limbo}`;
     }
-    const elFood = document.getElementById("res-food");
-    const elPremiumFood = document.getElementById("res-premium_food");
+    const elFood = _getUiEl("res-food");
+    const elPremiumFood = _getUiEl("res-premium_food");
     if (elFood && elPremiumFood) {
         elFood.innerText = ledger.food.spendable;
         elPremiumFood.innerText = ledger.premium_food.spendable;
@@ -106,118 +240,115 @@ function forceUpdateUI() {
         tooltip += `Premium Food (Eaten for +1 Gold)\nSpendable: ${ledger.premium_food.spendable} | Actual: ${ledger.premium_food.actual} | Limbo: ${ledger.premium_food.limbo}`;
         elFood.parentElement.title = tooltip;
     }
-    const elWood = document.getElementById("res-wood");
+    const elWood = _getUiEl("res-wood");
     if (elWood) {
         elWood.innerText = ledger.wood.spendable;
         elWood.parentElement.title = `Wood (Used for building and bows)\nSpendable: ${ledger.wood.spendable} | Actual: ${ledger.wood.actual} | Limbo: ${ledger.wood.limbo}`;
     }
-    const elIron = document.getElementById("res-iron");
+    const elIron = _getUiEl("res-iron");
     if (elIron) {
         elIron.innerText = ledger.iron.spendable;
         elIron.parentElement.title = `Iron (Used for smithing weapons/armors)\nSpendable: ${ledger.iron.spendable} | Actual: ${ledger.iron.actual} | Limbo: ${ledger.iron.limbo}`;
     }
-    const elStone = document.getElementById("res-stone");
+    const elStone = _getUiEl("res-stone");
     if (elStone) {
         elStone.innerText = ledger.stone.spendable;
         elStone.parentElement.title = `Stone (Used for mines/structures)\nSpendable: ${ledger.stone.spendable} | Actual: ${ledger.stone.actual} | Limbo: ${ledger.stone.limbo}`;
     }
     // Population Breakdown
-    const allPeasants = entities.filter(e => e.type === "peasant" && e.faction === viewFac && e.state !== "dead" && e.state !== "siege_pilot");
-    const totalPeasants = allPeasants.length;
-    const idlePeasants = allPeasants.filter(e => e.state === "wander" || e.state === "going_home" || e.state === "idle").length;
-    const constructingPeasants = allPeasants.filter(e => e.state === "building" || e.state === "delivering_wood" || e.state === "delivering_stone").length;
-    const workingPeasants = totalPeasants - idlePeasants - constructingPeasants;
-    const elPop = document.getElementById("player-pop");
+    const elPop = _getUiEl("player-pop");
     if (elPop) elPop.innerText = currentPop + " / " + cap;
-    const elPopTotal = document.getElementById("pop-total-peasants");
-    if (elPopTotal) elPopTotal.innerText = totalPeasants;
-    const elPopIdle = document.getElementById("pop-idle-peasants");
-    if (elPopIdle) elPopIdle.innerText = idlePeasants;
-    const elPopWorking = document.getElementById("pop-working-peasants");
-    if (elPopWorking) elPopWorking.innerText = workingPeasants;
-    const elPopConstructing = document.getElementById("pop-constructing-peasants");
-    if (elPopConstructing) elPopConstructing.innerText = constructingPeasants;
-    const elIdle = document.getElementById("player-idle");
+    if (_isTooltipVisible("pop-tooltip")) {
+        const workingPeasants = totalPeasants - idlePeasants - constructingPeasants;
+        const elPopTotal = _getUiEl("pop-total-peasants");
+        if (elPopTotal) elPopTotal.innerText = totalPeasants;
+        const elPopIdle = _getUiEl("pop-idle-peasants");
+        if (elPopIdle) elPopIdle.innerText = idlePeasants;
+        const elPopWorking = _getUiEl("pop-working-peasants");
+        if (elPopWorking) elPopWorking.innerText = workingPeasants;
+        const elPopConstructing = _getUiEl("pop-constructing-peasants");
+        if (elPopConstructing) elPopConstructing.innerText = constructingPeasants;
+        const elPopArmy = _getUiEl("pop-total-army");
+        if (elPopArmy) elPopArmy.innerText = militarySoldiersCount + siegePilots;
+    }
+    const elIdle = _getUiEl("player-idle");
     if (elIdle) elIdle.innerText = idlePeasants;
     // Military Breakdown
-    const militaryEntities = entities.filter(e => e.type === "soldier" && e.faction === viewFac && e.state !== "dead");
-    const siegePilots = entities.filter(e => e.type === "peasant" && e.state === "siege_pilot" && e.faction === viewFac).length;
-    const militaryCount = militaryEntities.length + siegePilots;
-    const elMilitary = document.getElementById("player-military");
+    const militaryCount = militarySoldiersCount + siegePilots;
+    const elMilitary = _getUiEl("player-military");
     if (elMilitary) elMilitary.innerText = militaryCount;
-    const elPopArmy = document.getElementById("pop-total-army");
-    if (elPopArmy) elPopArmy.innerText = militaryCount;
-    const armyTypes = {};
-    militaryEntities.forEach(e => {
-        const wt = e.weapon || "Unarmed";
-        armyTypes[wt] = (armyTypes[wt] || 0) + 1;
-    });
-    const armyListEl = document.getElementById("army-breakdown-list");
-    if (armyListEl) {
-        if (Object.keys(armyTypes).length === 0) {
-            armyListEl.innerHTML = "None";
-        } else {
-            armyListEl.innerHTML = Object.entries(armyTypes).map(([type, count]) => `<div>${type}: <span>${count}</span></div>`).join("");
+    if (_isTooltipVisible("army-tooltip")) {
+        const armyListEl = _getUiEl("army-breakdown-list");
+        if (armyListEl) {
+            if (Object.keys(armyTypes).length === 0) {
+                armyListEl.innerHTML = "None";
+            } else {
+                armyListEl.innerHTML = Object.entries(armyTypes).map(([type, count]) => `<div>${type}: <span>${count}</span></div>`).join("");
+            }
+        }
+        const elSiegePilots = _getUiEl("army-siege-pilots");
+        if (elSiegePilots) elSiegePilots.innerText = siegePilots;
+        const armySiegeListEl = _getUiEl("army-siege-list");
+        if (armySiegeListEl) {
+            if (Object.keys(siegeTypes).length === 0) {
+                armySiegeListEl.innerHTML = "None";
+            } else {
+                armySiegeListEl.innerHTML = Object.entries(siegeTypes).map(([type, count]) => `<div>${type}: <span>${count}</span></div>`).join("");
+            }
         }
     }
-    const elSiegePilots = document.getElementById("army-siege-pilots");
-    if (elSiegePilots) elSiegePilots.innerText = siegePilots;
     // Siege Breakdown
-    const siegeEntities = entities.filter(e => e.type.startsWith("siege_") && e.faction === viewFac && e.state !== "dead");
-    const elSiege = document.getElementById("player-siege");
-    if (elSiege) elSiege.innerText = siegeEntities.length;
-    const siegeTypes = {};
-    siegeEntities.forEach(e => {
-        const typeName = e.type.replace("siege_", "").replace("_", " ").replace(/\b\w/g, l => l.toUpperCase());
-        siegeTypes[typeName] = (siegeTypes[typeName] || 0) + 1;
-    });
-    const siegeListEl = document.getElementById("siege-breakdown-list");
-    const armySiegeListEl = document.getElementById("army-siege-list");
-    if (siegeListEl) {
-        if (Object.keys(siegeTypes).length === 0) {
-            siegeListEl.innerHTML = "None";
-            if (armySiegeListEl) armySiegeListEl.innerHTML = "None";
-        } else {
-            const html = Object.entries(siegeTypes).map(([type, count]) => `<div>${type}: <span>${count}</span></div>`).join("");
-            siegeListEl.innerHTML = html;
-            if (armySiegeListEl) armySiegeListEl.innerHTML = html;
+    const elSiege = _getUiEl("player-siege");
+    if (elSiege) elSiege.innerText = siegeCount;
+    if (_isTooltipVisible("siege-tooltip")) {
+        const siegeListEl = _getUiEl("siege-breakdown-list");
+        if (siegeListEl) {
+            if (Object.keys(siegeTypes).length === 0) {
+                siegeListEl.innerHTML = "None";
+            } else {
+                siegeListEl.innerHTML = Object.entries(siegeTypes).map(([type, count]) => `<div>${type}: <span>${count}</span></div>`).join("");
+            }
         }
     }
     // Horse Distribution
     const horseStats = getHorseStats(viewFac);
-    const ecoHorses = entities.filter(e => e.type === "loadhouse" && e.faction === viewFac && e.hasHorse && !e.isDead).length;
-    const armyHorses = militaryEntities.filter(e => e.hasHorse).length;
-    const readyHorses = Math.max(0, horseStats.cap - horseStats.used);
-    const elHorses = document.getElementById("player-horses");
+    const elHorses = _getUiEl("player-horses");
     if (elHorses) elHorses.innerText = horseStats.used + " / " + horseStats.cap;
-    const elHorseStables = document.getElementById("horses-stables");
-    if (elHorseStables) elHorseStables.innerText = readyHorses;
-    const elHorseEco = document.getElementById("horses-eco");
-    if (elHorseEco) elHorseEco.innerText = ecoHorses;
-    const elHorseArmy = document.getElementById("horses-army");
-    if (elHorseArmy) elHorseArmy.innerText = armyHorses;
+    if (_isTooltipVisible("horses-tooltip")) {
+        const readyHorses = Math.max(0, horseStats.cap - horseStats.used);
+        const elHorseStables = _getUiEl("horses-stables");
+        if (elHorseStables) elHorseStables.innerText = readyHorses;
+        const elHorseEco = _getUiEl("horses-eco");
+        if (elHorseEco) elHorseEco.innerText = ecoHorses;
+        const elHorseArmy = _getUiEl("horses-army");
+        if (elHorseArmy) elHorseArmy.innerText = armyHorses;
+    }
     // Keep Inventory
-    const keepListEl = document.getElementById("keep-inv-list");
-    if (keepListEl) {
-        keepListEl.innerHTML = `
-            <div>🪙 Gold: <span>${ledger.gold.spendable}</span></div>
-            <div>🌾 Food: <span>${ledger.food.spendable}</span></div>
-            <div>🥖 Premium Food: <span>${ledger.premium_food.spendable}</span></div>
-            <div>🍻 Brew: <span>${ledger.brew.spendable}</span></div>
-            <div>🪑 Furniture: <span>${ledger.furniture.spendable}</span></div>
-            <div>💎 Gem: <span>${ledger.gem.spendable}</span></div>
-            <div>🪵 Wood: <span>${ledger.wood.spendable}</span></div>
-            <div>🪨 Stone: <span>${ledger.stone.spendable}</span></div>
-            <div>⛓️ Iron: <span>${ledger.iron.spendable}</span></div>
-        `;
+    if (_isTooltipVisible("keep-inv-tooltip")) {
+        const keepListEl = _getUiEl("keep-inv-list");
+        if (keepListEl) {
+            keepListEl.innerHTML = `
+                <div>🪙 Gold: <span>${ledger.gold.spendable}</span></div>
+                <div>🌾 Food: <span>${ledger.food.spendable}</span></div>
+                <div>🥖 Premium Food: <span>${ledger.premium_food.spendable}</span></div>
+                <div>🍻 Brew: <span>${ledger.brew.spendable}</span></div>
+                <div>🪑 Furniture: <span>${ledger.furniture.spendable}</span></div>
+                <div>💎 Gem: <span>${ledger.gem.spendable}</span></div>
+                <div>🍴 Fine Wares: <span>${ledger.fine_wares.spendable}</span></div>
+                <div>🪵 Wood: <span>${ledger.wood.spendable}</span></div>
+                <div>🪨 Stone: <span>${ledger.stone.spendable}</span></div>
+                <div>⛓️ Iron: <span>${ledger.iron.spendable}</span></div>
+            `;
+        }
     }
     // Sync Global Barracks Inventory Tooltip counts
-    const globalInv = getCombinedBarracksInventory(viewFac);
-    for (let key in globalInv) {
-        const idStr = "inv-" + key.replace(" ", "");
-        const el = document.getElementById(idStr);
-        if (el) {
-            el.innerText = globalInv[key];
+    if (_isTooltipVisible("global-inv-tooltip")) {
+        for (let key in globalInv) {
+            const idStr = "inv-" + key.replace(" ", "");
+            const el = _getUiEl(idStr);
+            if (el) {
+                el.innerText = globalInv[key];
+            }
         }
     }
 }
@@ -491,6 +622,7 @@ const WEAPON_SVGS = {
     "brewery": `<span class="btn-icon" style="font-size: 16px;">&#x1F37B;</span>`,
     "carpenter": `<span class="btn-icon" style="font-size: 16px;">&#x1FA91;</span>`,
     "jeweler": `<span class="btn-icon" style="font-size: 16px;">&#x1F48E;</span>`,
+    "whitesmith": `<span class="btn-icon" style="font-size: 16px;">&#x1F374;</span>`,
     "gatehouse": `<span class="btn-icon" style="font-size: 16px;">&#x1F6AA;</span>`,
     "tower": `<span class="btn-icon" style="font-size: 16px;">&#x1F5FC;</span>`,
     "wall_column": `<span class="btn-icon" style="font-size: 16px;">&#x1F9F1;</span>`,
@@ -503,12 +635,21 @@ function getWeaponSVG(w) {
     return WEAPON_SVGS[w] || `<svg class="weapon-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#cfd8dc" stroke="#90a4ae" stroke-width="1"/></svg>`;
 }
 function updateSelectionHUD() {
+    window._lastSelHudMs = performance.now();
+    window.selectionHudNeedsUpdate = false;
     if (selectedEntities.length > 0) {
-        selectedEntities = selectedEntities.map(ent => getParentTowerIfTile(ent)).filter((ent, idx, arr) => arr.indexOf(ent) === idx);
-        selectedEntities.forEach(ent => {
-            ensureSelectionRing(ent);
-            if (ent && ent.selectionRing) ent.selectionRing.visible = true;
-        });
+        const dedupedSel = [];
+        const seenSel = new Set();
+        for (let i = 0; i < selectedEntities.length; i++) {
+            const p = getParentTowerIfTile(selectedEntities[i]);
+            if (p && !seenSel.has(p)) {
+                seenSel.add(p);
+                dedupedSel.push(p);
+                ensureSelectionRing(p);
+                if (p.selectionRing) p.selectionRing.visible = true;
+            }
+        }
+        selectedEntities = dedupedSel;
     }
     const bldgFinePrint = document.getElementById("building-drag-fine-print");
     const btnAttackGround = document.getElementById("btn-attack-ground");
@@ -828,7 +969,7 @@ function updateSelectionHUD() {
             if (rightControl) rightControl.style.display = "none";
             if (siegeHeader && !first.isPlanned) siegeHeader.style.display = "flex";
             if (!first.isPlanned) updateSiegeShopQueueUI();
-        } else if (["poleturner", "gruntshop", "blacksmith", "fletcher", "knightarms", "tailor", "armorer", "bakery", "brewery", "carpenter", "jeweler"].includes(first.type)) {
+        } else if (["poleturner", "gruntshop", "blacksmith", "fletcher", "knightarms", "tailor", "armorer", "bakery", "brewery", "carpenter", "jeweler", "whitesmith"].includes(first.type)) {
             rightControl.style.display = "flex";
             wPanel.style.display = "flex";
             document.getElementById("right-panel-title").innerText = "Shop Production";
@@ -877,6 +1018,7 @@ function updateSelectionHUD() {
                     "brew": { buy: 6, sell: 3 },
                     "furniture": { buy: 12, sell: 6 },
                     "gem": { buy: 240, sell: 120 },
+                    "fine_wares": { buy: 18, sell: 9 },
                     "wood": { buy: 2, sell: 1 },
                     "iron": { buy: 6, sell: 3 },
                     "stone": { buy: 4, sell: 2 },
@@ -896,7 +1038,7 @@ function updateSelectionHUD() {
                     "plate": { buy: 180, sell: 90 }
                 };
                 const resourcesKeys = ["food", "wood", "iron", "stone"];
-                const luxuriesKeys = ["premium_food", "brew", "furniture", "gem"];
+                const luxuriesKeys = ["premium_food", "brew", "furniture", "gem", "fine_wares"];
                 const armorKeys = ["cloth", "leather", "chain", "plate"];
                 const weaponsKeys = Object.keys(marketPrices).filter(k => !resourcesKeys.includes(k) && !luxuriesKeys.includes(k) && !armorKeys.includes(k));
                 let activeKeys = [];
@@ -906,13 +1048,13 @@ function updateSelectionHUD() {
                 else activeKeys = resourcesKeys;
                 if (window.currentAutoTradeItem) {
                     const res = window.currentAutoTradeItem;
-                    const displayRes = res.charAt(0).toUpperCase() + res.slice(1);
+                    const displayRes = res.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
                     const fAuto = getFactionState(localFaction).autoTradeSettings;
                     window.autoTradeSettings = fAuto;
                     const s = fAuto[res] || { autoBuy: false, autoSell: false, buyAmount: 20, sellAmount: 21 };
                     const emoji = typeof getItemEmoji === "function" ? getItemEmoji(res) : "";
                     let initialAmt = 0;
-                    const isRawRes = ["food", "wood", "iron", "stone", "premium_food", "brew", "furniture", "gem", "gold"].includes(res);
+                    const isRawRes = ["food", "wood", "iron", "stone", "premium_food", "brew", "furniture", "gem", "fine_wares", "gold"].includes(res);
                     if (isRawRes) {
                         let ldg = getLedger(localFaction);
                         if (ldg[res]) initialAmt = ldg[res].spendable;
@@ -964,10 +1106,10 @@ function updateSelectionHUD() {
                 } else {
                                         for (let res of activeKeys) {
                         const price = marketPrices[res];
-                        const displayRes = res.charAt(0).toUpperCase() + res.slice(1);
+                        const displayRes = res.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
                         const emoji = typeof getItemEmoji === "function" ? getItemEmoji(res) : "";
                         let initialAmt = 0;
-                        const isRawRes = ["food", "wood", "iron", "stone", "premium_food", "brew", "furniture", "gem", "gold"].includes(res);
+                        const isRawRes = ["food", "wood", "iron", "stone", "premium_food", "brew", "furniture", "gem", "fine_wares", "gold"].includes(res);
                         if (isRawRes) {
                             let ldg = getLedger(localFaction);
                             if (ldg[res]) initialAmt = ldg[res].spendable;
@@ -1116,10 +1258,6 @@ function updateSelectionHUD() {
             let zzzOnCount = 0;
             let zzzOffCount = 0;
             selectedEntities.forEach(ent => {
-                if (ent.isZzz && (excludeTypes.includes(ent.type) || ent.isRamp) && ent.type !== "gatehouse") {
-                    ent.isZzz = false;
-                    if (window.applyZzzTint) window.applyZzzTint(ent, false);
-                }
                 if (!excludeTypes.includes(ent.type) && !ent.isRamp && !!BUILDING_TYPES[ent.type]) {
                     hasValidBuilding = true;
                     if (ent.isZzz) zzzOnCount++;
@@ -1288,7 +1426,7 @@ function updateSelectionHUD() {
                     <div class="stat-row"><span>ResourceType:</span><span>⛏️ ${(first.mineResourceType || "gold").toUpperCase()}</span></div>
                     <div class="stat-row"><span>Mine Storage:</span><span>📦 ${stock} / 100</span></div>
                 `;
-            } else if (["poleturner", "gruntshop", "blacksmith", "fletcher", "knightarms", "tailor", "armorer", "bakery", "brewery", "carpenter", "jeweler"].includes(first.type)) {
+            } else if (["poleturner", "gruntshop", "blacksmith", "fletcher", "knightarms", "tailor", "armorer", "bakery", "brewery", "carpenter", "jeweler", "whitesmith"].includes(first.type)) {
                 const activeProd = WORKSHOP_PRODS[first.type][first.activeProductIdx || 0];
                 detailsHtml += `<div class="stat-row"><span>Active Crafting:</span><span>${activeProd.name.toUpperCase()}</span></div>`;
                 for (let r in activeProd.cost) {
@@ -1606,9 +1744,9 @@ window.cancelPlannedBuilding = function(id, faction) {
         return;
     }
     const ownerFac = faction || localFaction;
-    let ent = entities.find(e => e.id === id);
+    let ent = getEntityById(id);
     if (ent && ent.type === "tower_tile" && ent.parentId) {
-        let parent = entities.find(e => e.id === ent.parentId);
+        let parent = getEntityById(ent.parentId);
         if (parent) ent = parent;
     }
     if (ent && ent.isPlanned && ent.faction === ownerFac) {
@@ -1655,10 +1793,12 @@ function endGame(winner) {
         title.innerText = "VICTORY!";
         title.style.color = "#2e7d32";
         message.innerText = `The enemy ${enemyName} King has fallen! Your kingdom is victorious.`;
+        if (typeof playSfx === "function") playSfx("victory");
     } else {
         title.innerText = "DEFEAT!";
         title.style.color = "#d32f2f";
         message.innerText = `Your ${ownName} King has been slain. The crown falls to the enemy.`;
+        if (typeof playSfx === "function") playSfx("defeat");
     }
 }
 function restartGame() {
@@ -1667,6 +1807,7 @@ function restartGame() {
     }
     entities.forEach(ent => {
         if (ent.mesh) { scene.remove(ent.mesh); disposeHierarchy(ent.mesh); }
+        if (ent.repairMarker) { scene.remove(ent.repairMarker); ent.repairMarker = null; }
         if (ent.healthBar) {
             scene.remove(ent.healthBar);
             if (ent.healthBar.material) {
@@ -1677,17 +1818,28 @@ function restartGame() {
         }
     });
     projectiles.forEach(p => {
-        if (p.mesh) { scene.remove(p.mesh); disposeHierarchy(p.mesh); }
+        if (p.mesh) {
+            if (typeof releasePooledProjectile === "function") releasePooledProjectile(p.mesh);
+            else { scene.remove(p.mesh); disposeHierarchy(p.mesh); }
+        }
     });
     particleEffects.forEach(p => {
-        if (p.mesh) { scene.remove(p.mesh); disposeHierarchy(p.mesh); }
-        if (p.parts && Array.isArray(p.parts)) {
-            p.parts.forEach(part => {
-                if (part && part.mesh) { scene.remove(part.mesh); disposeHierarchy(part.mesh); }
-            });
+        if (p.isFloatingText && p.mesh) {
+            p.mesh.visible = false;
+            if (p.mesh.userData && p.mesh.userData.floatPool && window.FLOATING_TEXT_POOL) {
+                window.FLOATING_TEXT_POOL.push(p.mesh.userData.floatPool);
+            }
+        } else {
+            if (p.mesh) { scene.remove(p.mesh); disposeHierarchy(p.mesh); }
+            if (p.parts && Array.isArray(p.parts)) {
+                p.parts.forEach(part => {
+                    if (part && part.mesh) { scene.remove(part.mesh); disposeHierarchy(part.mesh); }
+                });
+            }
         }
     });
     entities.length = 0;
+    if (typeof resetPerformanceCaches === "function") resetPerformanceCaches();
     projectiles.length = 0;
     particleEffects.length = 0;
     selectedEntities.length = 0;
@@ -1729,6 +1881,7 @@ function restartGame() {
     buildingGridDirty = true;
     needsPathGridUpdate = true;
     needsRegionGridUpdate = true;
+    if (typeof window.syncMapCodeUI === "function") window.syncMapCodeUI();
     
     // Reset UI market tab state
     window.currentMarketTab = "resources";
@@ -1741,142 +1894,170 @@ function restartGame() {
 }
 
 
+let minimapTerrainCanvas = null;
 let minimapBgCanvas = null;
 
 function generateMinimapTerrain(w, h) {
-    minimapBgCanvas = document.createElement("canvas");
-    minimapBgCanvas.width = w;
-    minimapBgCanvas.height = h;
-    const ctx = minimapBgCanvas.getContext("2d");
+    if (!minimapTerrainCanvas || minimapTerrainCanvas.width !== w || minimapTerrainCanvas.height !== h) {
+        minimapTerrainCanvas = document.createElement("canvas");
+        minimapTerrainCanvas.width = w;
+        minimapTerrainCanvas.height = h;
+    }
+    const ctx = minimapTerrainCanvas.getContext("2d");
     const imgData = ctx.createImageData(w, h);
     const data = imgData.data;
 
-    const grass = [76, 175, 80];
-    const dead = [210, 180, 140];
-    const dirt = [141, 110, 99];
-    const stone = [120, 144, 156];
-    
-    function lerp(a, b, t) { return [a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t]; }
+    const grassR = 76, grassG = 175, grassB = 80;
+    const deadR = 210, deadG = 180, deadB = 140;
+    const dirtR = 141, dirtG = 110, dirtB = 99;
+    const stoneR = 120, stoneG = 144, stoneB = 156;
     
     for (let y = 0; y < h; y++) {
+        const worldZ = (y / h) * MAP_HEIGHT - MAP_HALF_H;
         for (let x = 0; x < w; x++) {
-            const worldX = (x / w) * 300 - 150;
-            const worldZ = (y / h) * 300 - 150;
+            const worldX = (x / w) * MAP_WIDTH - MAP_HALF_W;
             
             const hL = getTerrainHeight(worldX - 1.5, worldZ);
             const hR = getTerrainHeight(worldX + 1.5, worldZ);
             const hU = getTerrainHeight(worldX, worldZ - 1.5);
             const hD = getTerrainHeight(worldX, worldZ + 1.5);
             
-            let dhX = hR - hL;
-            let dhZ = hD - hU;
-            let ny = 3.0;
+            const dhX = hR - hL;
+            const dhZ = hD - hU;
+            const nlen = Math.sqrt(dhX * dhX + 9.0 + dhZ * dhZ);
+            const ny = 3.0 / nlen;
             
-            let nlen = Math.sqrt(dhX*dhX + ny*ny + dhZ*dhZ);
-            ny = ny / nlen;
-            
-            let color;
+            let r, g, b;
             if (ny >= 0.996) {
-                color = grass;
+                r = grassR; g = grassG; b = grassB;
             } else if (ny >= 0.95) {
-                const t = (ny - 0.95) / (0.996 - 0.95);
-                color = lerp(dead, grass, Math.pow(t, 4.0));
+                const t0 = (ny - 0.95) / (0.996 - 0.95);
+                const t2 = t0 * t0;
+                const t = t2 * t2;
+                r = deadR + (grassR - deadR) * t;
+                g = deadG + (grassG - deadG) * t;
+                b = deadB + (grassB - deadB) * t;
             } else if (ny >= 0.8) {
                 const t = (ny - 0.8) / (0.95 - 0.8);
-                color = lerp(dirt, dead, t);
+                r = dirtR + (deadR - dirtR) * t;
+                g = dirtG + (deadG - dirtG) * t;
+                b = dirtB + (deadB - dirtB) * t;
             } else {
                 const t = Math.max(0, (ny - 0.5) / (0.8 - 0.5));
-                color = lerp(stone, dirt, t);
+                r = stoneR + (dirtR - stoneR) * t;
+                g = stoneG + (dirtG - stoneG) * t;
+                b = stoneB + (dirtB - stoneB) * t;
             }
             
             const idx = (y * w + x) * 4;
-            data[idx] = color[0];
-            data[idx+1] = color[1];
-            data[idx+2] = color[2];
-            data[idx+3] = 255;
+            data[idx] = r;
+            data[idx + 1] = g;
+            data[idx + 2] = b;
+            data[idx + 3] = 255;
         }
     }
     ctx.putImageData(imgData, 0, 0);
-}
 
-function generateMinimapStatic(ctx, w, h) {
     if (typeof resourceDeposits !== "undefined") {
         for (let i = 0; i < resourceDeposits.length; i++) {
-            let dep = resourceDeposits[i];
-            let cx = ((dep.x + 150) / 300) * w;
-            let cz = ((dep.z + 150) / 300) * h;
-            let r = (dep.radius / 300) * w;
+            const dep = resourceDeposits[i];
+            const cx = ((dep.x + MAP_HALF_W) / MAP_WIDTH) * w;
+            const cz = ((dep.z + MAP_HALF_H) / MAP_HEIGHT) * h;
+            const rad = (dep.radius / MAP_WIDTH) * w;
             if (dep.type === "fertile") ctx.fillStyle = "rgba(56, 142, 60, 0.6)";
             else if (dep.type === "iron") ctx.fillStyle = "rgba(126, 87, 194, 0.8)";
             else if (dep.type === "stone") ctx.fillStyle = "rgba(120, 144, 156, 0.8)";
             else if (dep.type === "gold") ctx.fillStyle = "rgba(255, 179, 0, 0.8)";
             else ctx.fillStyle = "rgba(200, 200, 200, 0.5)";
             ctx.beginPath();
-            ctx.arc(cx, cz, Math.max(1, r), 0, Math.PI * 2);
+            ctx.arc(cx, cz, Math.max(1, rad), 0, Math.PI * 2);
             ctx.fill();
         }
     }
+}
+
+function generateMinimapStatic(ctx, w, h) {
     const treeList = (window.__gameStateCache && window.__gameStateCache.trees) ? window.__gameStateCache.trees : entities;
+    ctx.fillStyle = "rgba(34, 139, 34, 0.8)";
     for (let i = 0; i < treeList.length; i++) {
-        let e = treeList[i];
+        const e = treeList[i];
         if (e.type === "tree" && e.state !== "dead") {
-            let cx = ((e.x + 150) / 300) * w;
-            let cz = ((e.z + 150) / 300) * h;
-            ctx.fillStyle = "rgba(34, 139, 34, 0.8)";
+            const cx = ((e.x + MAP_HALF_W) / MAP_WIDTH) * w;
+            const cz = ((e.z + MAP_HALF_H) / MAP_HEIGHT) * h;
             ctx.fillRect(cx - 1, cz - 1, 2, 2);
         }
+    }
+    const bList = (window.__gameStateCache && window.__gameStateCache.buildings) ? window.__gameStateCache.buildings : entities;
+    for (let i = 0; i < bList.length; i++) {
+        const e = bList[i];
+        if (e.state === "dead" || e.isPlanned || e.type === "tree" || e.baseSpeed > 0 || e.type === "projectile") continue;
+        const cx = ((e.x + MAP_HALF_W) / MAP_WIDTH) * w;
+        const cz = ((e.z + MAP_HALF_H) / MAP_HEIGHT) * h;
+        ctx.fillStyle = e.faction === "red" ? "#aa4444" : (e.faction ? "#4444aa" : "rgba(100, 100, 100, 0.8)");
+        const bw = (e.dimX || 2) / MAP_WIDTH * w;
+        const bh = (e.dimZ || 2) / MAP_HEIGHT * h;
+        ctx.fillRect(cx - bw / 2, cz - bh / 2, bw, bh);
     }
 }
 
 function drawMinimap() {
     const canvas = document.getElementById("minimap");
     if (!canvas) return;
+    if (typeof syncMinimapCanvasSize === "function") syncMinimapCanvasSize();
     const ctx = canvas.getContext("2d");
     const w = canvas.width;
     const h = canvas.height;
     
-    if (!minimapBgCanvas || window.minimapBgDirty) {
+    if (!minimapTerrainCanvas || minimapTerrainCanvas.width !== w || minimapTerrainCanvas.height !== h || window.minimapTerrainDirty) {
         generateMinimapTerrain(w, h);
-        generateMinimapStatic(minimapBgCanvas.getContext("2d"), w, h);
+        window.minimapTerrainDirty = false;
+        window.minimapBgDirty = true;
+    }
+    if (!minimapBgCanvas || minimapBgCanvas.width !== w || minimapBgCanvas.height !== h || window.minimapBgDirty) {
+        if (!minimapBgCanvas || minimapBgCanvas.width !== w || minimapBgCanvas.height !== h) {
+            minimapBgCanvas = document.createElement("canvas");
+            minimapBgCanvas.width = w;
+            minimapBgCanvas.height = h;
+        }
+        const bgCtx = minimapBgCanvas.getContext("2d");
+        bgCtx.drawImage(minimapTerrainCanvas, 0, 0);
+        generateMinimapStatic(bgCtx, w, h);
         window.minimapBgDirty = false;
     }
     
     ctx.drawImage(minimapBgCanvas, 0, 0);
     
-    const renderEntities = (list) => {
-        if (!list) return;
-        for (let i = 0; i < list.length; i++) {
-            let e = list[i];
+    const activeUnits = window.__activeUnits;
+    if (activeUnits && activeUnits.length > 0) {
+        let activeArcColor = null;
+        for (let i = 0; i < activeUnits.length; i++) {
+            const e = activeUnits[i];
             if (e.state === "dead" || e.isPlanned || e.type === "tree") continue;
-            
-            let cx = ((e.x + 150) / 300) * w;
-            let cz = ((e.z + 150) / 300) * h;
-            
-            if (e.type === "peasant" || e.type === "soldier" || e.type === "king" || (e.type && e.type.startsWith("siege_"))) {
-            ctx.fillStyle = e.faction === "red" ? "#ff4444" : "#4444ff";
-            if (e.type === "king") ctx.fillStyle = "yellow";
-            ctx.beginPath();
+            const cx = ((e.x + MAP_HALF_W) / MAP_WIDTH) * w;
+            const cz = ((e.z + MAP_HALF_H) / MAP_HEIGHT) * h;
+            const col = e.type === "king" ? "yellow" : (e.faction === "red" ? "#ff4444" : "#4444ff");
+            if (activeArcColor !== col) {
+                if (activeArcColor !== null) ctx.fill();
+                ctx.fillStyle = col;
+                ctx.beginPath();
+                activeArcColor = col;
+            }
+            ctx.moveTo(cx + 1.2, cz);
             ctx.arc(cx, cz, 1.2, 0, Math.PI * 2);
+        }
+        if (activeArcColor !== null) {
             ctx.fill();
-        } else {
-            ctx.fillStyle = e.faction === "red" ? "#aa4444" : (e.faction ? "#4444aa" : "rgba(100, 100, 100, 0.8)");
-            let bw = (e.dimX || 2) / 300 * w;
-            let bh = (e.dimZ || 2) / 300 * h;
-            ctx.fillRect(cx - bw/2, cz - bh/2, bw, bh);
         }
     }
-    }; // Close renderEntities
-    renderEntities(window.__activeUnits);
-    renderEntities(window.__buildings);
     
     if (typeof cameraLookAt !== "undefined") {
-        let camX = ((cameraLookAt.x + 150) / 300) * w;
-        let camZ = ((cameraLookAt.z + 150) / 300) * h;
+        let camX = ((cameraLookAt.x + MAP_HALF_W) / MAP_WIDTH) * w;
+        let camZ = ((cameraLookAt.z + MAP_HALF_H) / MAP_HEIGHT) * h;
         
         ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
         ctx.lineWidth = 1;
-        let viewW = (80 * (typeof zoomFactor !== "undefined" ? zoomFactor : 1.0)) / 300 * w;
-        let viewH = (60 * (typeof zoomFactor !== "undefined" ? zoomFactor : 1.0)) / 300 * h;
+        let viewW = (80 * (typeof zoomFactor !== "undefined" ? zoomFactor : 1.0)) / MAP_WIDTH * w;
+        let viewH = (60 * (typeof zoomFactor !== "undefined" ? zoomFactor : 1.0)) / MAP_HEIGHT * h;
         ctx.strokeRect(camX - viewW/2, camZ - viewH/2, viewW, viewH);
     }
 }

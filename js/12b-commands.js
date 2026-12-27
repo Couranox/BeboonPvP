@@ -11,11 +11,36 @@ window.isPvpCommandMode = function() {
 };
 
 const PvpCommands = (function() {
+    let _orderBatch = null;
+
+    function beginOrderBatch() {
+        _orderBatch = [];
+    }
+
+    function flushOrderBatch() {
+        const batch = _orderBatch;
+        _orderBatch = null;
+        if (!batch || batch.length === 0) return;
+        if (batch.length === 1) {
+            queue(batch[0]);
+            return;
+        }
+        queue({
+            type: "unit_orders",
+            faction: localFaction,
+            orders: batch
+        });
+    }
+
     function queue(cmdPayload) {
         if (!cmdPayload || !cmdPayload.type) return;
         const cmd = Object.assign({}, cmdPayload, {
             faction: cmdPayload.faction || localFaction
         });
+        if (_orderBatch !== null && cmd.type === "unit_order") {
+            _orderBatch.push(cmd);
+            return;
+        }
         if (window.PvpLockstep && window.PvpLockstep.isActive()) {
             window.PvpLockstep.queueLocalCommand(cmd);
         } else {
@@ -34,10 +59,8 @@ const PvpCommands = (function() {
 
     function findEnt(id) {
         if (id === null || id === undefined) return null;
-        for (let i = 0; i < entities.length; i++) {
-            const e = entities[i];
-            if (e.id === id && e.state !== "dead") return e;
-        }
+        const e = getEntityById(id);
+        if (e && e.state !== "dead") return e;
         return null;
     }
 
@@ -584,6 +607,13 @@ const PvpCommands = (function() {
                 case "unit_order":
                     executeUnitOrder(cmd);
                     break;
+                case "unit_orders":
+                    if (Array.isArray(cmd.orders)) {
+                        for (let i = 0; i < cmd.orders.length; i++) {
+                            executeUnitOrder(Object.assign({}, cmd.orders[i], { faction: faction }));
+                        }
+                    }
+                    break;
                 case "stop_units":
                     executeStopUnits(cmd);
                     break;
@@ -679,7 +709,9 @@ const PvpCommands = (function() {
 
     return {
         queue: queue,
-        execute: execute
+        execute: execute,
+        beginOrderBatch: beginOrderBatch,
+        flushOrderBatch: flushOrderBatch
     };
 })();
 

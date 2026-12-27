@@ -104,6 +104,58 @@ function getWallPoints(startPt, endPt, mode, opts) {
     return unique;
 }
 let lastGhostUpdateKey = "";
+let _wallGhostCacheVer = -1;
+let _wallGhostOldWallMap = null;
+let _wallGhostOverlapWallMap = null;
+let _wallGhostBlockingBuildings = null;
+let _wallGhostGatehouses = null;
+let _wallGhostWallLike = null;
+
+function _ensureWallGhostLookupCache() {
+    if (buildingGridDirty) rebuildBuildingGrid();
+    const ver = window.__buildingGridVersion || 0;
+    if (_wallGhostCacheVer === ver && _wallGhostOldWallMap) return;
+    _wallGhostCacheVer = ver;
+    const oldWallMap = new Map();
+    const overlapWallMap = new Map();
+    const blockingBuildings = [];
+    const gatehouses = [];
+    const wallLike = [];
+    for (let i = 0; i < entities.length; i++) {
+        const o = entities[i];
+        if (o.isDead || o.state === "dead") continue;
+        if (BUILDING_TYPES[o.type] && o.type !== "keep" && o.type !== "gatehouse" && o.type !== "wall_column" && o.type !== "wall_ramp" && o.type !== "tower") {
+            blockingBuildings.push(o);
+        }
+        if (o.type === "gatehouse" && !o.isPlanned) {
+            gatehouses.push(o);
+        }
+        if (o.type === "wall_column" || o.type === "wall_ramp" || o.type === "gatehouse" || o.type === "tower") {
+            wallLike.push(o);
+        }
+        if (o.isPlanned) continue;
+        const k = `${o.x},${o.z}`;
+        if (o.type === "wall_column" || o.type === "gatehouse") {
+            oldWallMap.set(k, o);
+        }
+        if (o.type === "wall_column" || o.type === "wall_ramp" || o.type === "gatehouse") {
+            overlapWallMap.set(k, o);
+        }
+        if (o.type === "tower" && o.footprint) {
+            for (let j = 0; j < o.footprint.length; j++) {
+                const fKey = `${o.footprint[j].x},${o.footprint[j].z}`;
+                oldWallMap.set(fKey, o);
+                overlapWallMap.set(fKey, o);
+            }
+        }
+    }
+    _wallGhostOldWallMap = oldWallMap;
+    _wallGhostOverlapWallMap = overlapWallMap;
+    _wallGhostBlockingBuildings = blockingBuildings;
+    _wallGhostGatehouses = gatehouses;
+    _wallGhostWallLike = wallLike;
+}
+
 function updateWallGhosts(startPt, endPt) {
     const hVal = parseInt(document.getElementById("wall-height")?.value, 10);
     const height = isNaN(hVal) ? 3 : hVal;
@@ -121,36 +173,11 @@ function updateWallGhosts(startPt, endPt) {
     lastGhostUpdateKey = key;
     clearWallGhosts();
 
-    const oldWallMap = new Map();
-    const overlapWallMap = new Map();
-    const blockingBuildings = [];
-    const gatehouses = [];
-    
-    for (let i = 0; i < entities.length; i++) {
-        const o = entities[i];
-        if (BUILDING_TYPES[o.type] && o.type !== "keep" && o.type !== "gatehouse" && o.type !== "wall_column" && o.type !== "wall_ramp" && o.type !== "tower") {
-            blockingBuildings.push(o);
-        }
-        if (o.type === "gatehouse" && !o.isPlanned) {
-            gatehouses.push(o);
-        }
-        if (o.isPlanned) continue;
-        
-        const k = `${o.x},${o.z}`;
-        if (o.type === "wall_column" || o.type === "gatehouse") {
-            oldWallMap.set(k, o);
-        }
-        if (o.type === "wall_column" || o.type === "wall_ramp" || o.type === "gatehouse") {
-            overlapWallMap.set(k, o);
-        }
-        if (o.type === "tower" && o.footprint) {
-            for (let j = 0; j < o.footprint.length; j++) {
-                const fKey = `${o.footprint[j].x},${o.footprint[j].z}`;
-                oldWallMap.set(fKey, o);
-                overlapWallMap.set(fKey, o);
-            }
-        }
-    }
+    _ensureWallGhostLookupCache();
+    const oldWallMap = _wallGhostOldWallMap;
+    const overlapWallMap = _wallGhostOverlapWallMap;
+    const blockingBuildings = _wallGhostBlockingBuildings;
+    const gatehouses = _wallGhostGatehouses;
 
     const baseMat = window.blueprintMaterials[material] || window.blueprintMaterials.stone;
 
@@ -202,8 +229,7 @@ function updateWallGhosts(startPt, endPt) {
             return Math.max(minX - 0.5, o.x - hw) < Math.min(maxX + 0.5, o.x + hw) - 0.05 &&
                    Math.max(minZ - 0.5, o.z - hd) < Math.min(maxZ + 0.5, o.z + hd) - 0.05;
         });
-        const allOverlaps = entities.filter(o => {
-            if (!(o.type === "wall_column" || o.type === "wall_ramp" || o.type === "gatehouse" || o.type === "tower")) return false;
+        const allOverlaps = _wallGhostWallLike.filter(o => {
             if (o.type === "tower" && o.footprint) {
                 return pts.some(p => o.footprint.some(f => Math.abs(f.x - p.x) < 0.5 && Math.abs(f.z - p.z) < 0.5));
             }
@@ -312,7 +338,7 @@ function updateWallGhosts(startPt, endPt) {
         return sum + Math.max(1, Math.round(actualH) + (p.isCren ? 1 : 0));
     }, 0);
 
-    const ledger = getLedger("red");
+    const ledger = getLedger(localFaction);
     const available = material === "stone" ? ledger.stone.spendable : ledger.wood.spendable;
     let isPoor = false;
     if (totalCost > available) {
@@ -461,6 +487,7 @@ function updateWallGhosts(startPt, endPt) {
 }
 function commitWallDraw(startPt, endPt, opts, faction) {
     const ownerFac = faction || localFaction;
+    const prevNextId = nextEntityId;
     const isLocalOwner = (ownerFac === localFaction);
     const materialElem = document.querySelector('input[name="wall-material"]:checked');
     const crenulatedElem = document.getElementById("chk-wall-crenulated");
@@ -586,13 +613,19 @@ function commitWallDraw(startPt, endPt, opts, faction) {
             const cz = minZ + dimZ/2 - 0.5;
             const identicalTower = entities.find(o => o.type === "tower" && Math.abs(o.x - cx) < 0.1 && Math.abs(o.z - cz) < 0.1 && Math.abs(o.dimX - dimX) < 0.1);
             if (identicalTower) {
-                if (isLocalOwner) showStatusLog(`Cannot stack identical towers!`);
+                if (isLocalOwner) {
+                    showStatusLog(`Cannot stack identical towers!`);
+                    if (typeof playSfx === "function") playSfx("ui_error");
+                }
                 return;
             }
         }
         
         if (isBlocked) {
-            if (isLocalOwner) showStatusLog(`Cannot place ${drawMode} over buildings!`);
+            if (isLocalOwner) {
+                showStatusLog(`Cannot place ${drawMode} over buildings!`);
+                if (typeof playSfx === "function") playSfx("ui_error");
+            }
             return;
         }
         if (drawMode === "tower") {
@@ -602,10 +635,16 @@ function commitWallDraw(startPt, endPt, opts, faction) {
         }
         const ledger = getLedger(ownerFac);
         if (material === "stone" && ledger.stone.spendable < totalCost) {
-            if (isLocalOwner) showStatusLog("Missing Stone! Required: " + totalCost);
+            if (isLocalOwner) {
+                showStatusLog("Missing Stone! Required: " + totalCost);
+                if (typeof playSfx === "function") playSfx("ui_error");
+            }
             return;
         } else if (material === "wood" && ledger.wood.spendable < totalCost) {
-            if (isLocalOwner) showStatusLog("Missing Wood! Required: " + totalCost);
+            if (isLocalOwner) {
+                showStatusLog("Missing Wood! Required: " + totalCost);
+                if (typeof playSfx === "function") playSfx("ui_error");
+            }
             return;
         }
         const cx = minX + dimX/2 - 0.5;
@@ -613,7 +652,7 @@ function commitWallDraw(startPt, endPt, opts, faction) {
         const plannedOverlaps = allOverlaps.filter(o => o.isPlanned && o.faction === ownerFac);
         const builtOverlaps = allOverlaps.filter(o => !o.isPlanned && o.faction === ownerFac);
         plannedOverlaps.forEach(o => cancelPlannedBuilding(o.id, ownerFac));
-        const e = createEntity(drawMode === "tower" ? "tower" : "gatehouse", ownerFac, cx, cz, true);
+        const e = createEntity(drawMode === "tower" ? "tower" : "gatehouse", ownerFac, cx, cz, true, null, { skipInitialMesh: true });
         e.material = material;
         e.armor = material === "wood" ? 5 : 9;
         e.resourcesNeededTotal = totalCost;
@@ -631,7 +670,7 @@ function commitWallDraw(startPt, endPt, opts, faction) {
             e.maxHp = pts.length * e.height * 100;
             e.childTiles = [];
             pts.forEach(p => {
-                const child = createEntity("tower_tile", ownerFac, p.x, p.z, true);
+                const child = createEntity("tower_tile", ownerFac, p.x, p.z, true, null, { skipInitialMesh: true });
                 child.parentId = e.id;
                 child.material = material;
                 child.dimX = 1;
@@ -640,7 +679,7 @@ function commitWallDraw(startPt, endPt, opts, faction) {
                 child.height = e.height;
                 child.maxHealth = e.maxHp;
                 child.health = e.maxHp;
-                scene.remove(child.mesh); disposeHierarchy(child.mesh); child.mesh = buildEntityMesh(child); child.mesh.position.set(child.x, child.y, child.z); scene.add(child.mesh);
+                finalizeEntityMesh(child);
                 e.childTiles.push(child.id);
             });
         } else {
@@ -649,11 +688,7 @@ function commitWallDraw(startPt, endPt, opts, faction) {
         }
         e.maxHealth = e.maxHp;
         e.health = 1;
-        scene.remove(e.mesh);
-        disposeHierarchy(e.mesh);
-        e.mesh = buildEntityMesh(e);
-        e.mesh.position.set(e.x, e.y, e.z);
-        scene.add(e.mesh);
+        finalizeEntityMesh(e);
     } else {
         // Pre-calculate heights to determine accurate total cost for ramps
         const slopeDeg = resolvedOpts.slopeDeg || -45;
@@ -709,13 +744,36 @@ function commitWallDraw(startPt, endPt, opts, faction) {
         }, 0);
         const ledger = getLedger(ownerFac);
         if (material === "stone" && ledger.stone.spendable < totalCost) {
-            if (isLocalOwner) showStatusLog("Missing Stone! Required: " + totalCost);
+            if (isLocalOwner) {
+                showStatusLog("Missing Stone! Required: " + totalCost);
+                if (typeof playSfx === "function") playSfx("ui_error");
+            }
             return;
         } else if (material === "wood" && ledger.wood.spendable < totalCost) {
-            if (isLocalOwner) showStatusLog("Missing Wood! Required: " + totalCost);
+            if (isLocalOwner) {
+                showStatusLog("Missing Wood! Required: " + totalCost);
+                if (typeof playSfx === "function") playSfx("ui_error");
+            }
             return;
         }
-        const blockingBuildings = entities.filter(o => BUILDING_TYPES[o.type] && o.type !== "keep" && o.type !== "wall_column" && o.type !== "wall_ramp" && o.type !== "gatehouse" && o.type !== "tower");
+        const blockingBuildings = [];
+        const oldWallMap = new Map();
+        for (let ei = 0; ei < entities.length; ei++) {
+            const o = entities[ei];
+            if (o.isDead || o.state === "dead") continue;
+            if (BUILDING_TYPES[o.type] && o.type !== "keep" && o.type !== "wall_column" && o.type !== "wall_ramp" && o.type !== "gatehouse" && o.type !== "tower") {
+                blockingBuildings.push(o);
+            }
+            if (!o.isPlanned) {
+                if (o.type === "wall_column" || o.type === "gatehouse") {
+                    oldWallMap.set(`${o.x},${o.z}`, o);
+                } else if (o.type === "tower" && o.footprint) {
+                    for (let fi = 0; fi < o.footprint.length; fi++) {
+                        oldWallMap.set(`${o.footprint[fi].x},${o.footprint[fi].z}`, o);
+                    }
+                }
+            }
+        }
         pts.forEach(p => {
             const blockingBuilding = blockingBuildings.find(o => {
                 if (o.type === "tower" && o.footprint) {
@@ -726,16 +784,7 @@ function commitWallDraw(startPt, endPt, opts, faction) {
                 return p.x >= o.x - hw && p.x <= o.x + hw && p.z >= o.z - hd && p.z <= o.z + hd;
             });
             if (blockingBuilding) return;
-            const oldWall = entities.find(o => {
-                if (o.isPlanned) return false;
-                if (o.type === "wall_column" || o.type === "gatehouse") {
-                    return o.x === p.x && o.z === p.z;
-                }
-                if (o.type === "tower" && o.footprint) {
-                    return o.footprint.some(f => Math.abs(f.x - p.x) < 0.5 && Math.abs(f.z - p.z) < 0.5);
-                }
-                return false;
-            });
+            const oldWall = oldWallMap.get(`${p.x},${p.z}`);
             let exactRoofY = p.exactRoofY;
             let actualH = p.actualH;
             let isBlockRamp = false;
@@ -751,7 +800,7 @@ function commitWallDraw(startPt, endPt, opts, faction) {
             } else if (height === 0) {
                 isSidewalk = true;
             }
-            const e = createEntity("wall_column", ownerFac, p.x, p.z, true);
+            const e = createEntity("wall_column", ownerFac, p.x, p.z, true, null, { skipInitialMesh: true });
             const wallCost = Math.max(1, Math.round(p.actualH) + (p.isCren ? 1 : 0));
             e.material = material;
             e.isCrenulated = p.isCren;
@@ -778,19 +827,16 @@ function commitWallDraw(startPt, endPt, opts, faction) {
             e.maxHealth = e.maxHp;
             e.health = 1;
             e.armor = material === "wood" ? 5 : 9;
-            scene.remove(e.mesh);
-            disposeHierarchy(e.mesh);
-            e.mesh = buildEntityMesh(e);
-            e.mesh.position.set(e.x, e.y, e.z);
-            scene.add(e.mesh);
+            finalizeEntityMesh(e);
         });
     }
-    updateWallNeighborsAround(pts);
-    needsPathGridUpdate = true;
-    needsRegionGridUpdate = true;
+    if (typeof window.__stampFactionBuildCommandIndex === "function") {
+        window.__stampFactionBuildCommandIndex(prevNextId, ownerFac);
+    }
     if (isLocalOwner) {
         updateUI();
         showStatusLog("Wall plans placed!");
+        if (typeof playSfxAt === "function") playSfxAt("build_place", startPt.x, startPt.z);
     }
 }
 window.toggleGatehouse = function(id, mode, faction) {
@@ -979,14 +1025,14 @@ function updateDefenses(deltaTime) {
                 if (door) door.visible = !shouldBeOpen;
                 needsPathGridUpdate = true;
                 needsRegionGridUpdate = true;
-                if (selectedEntities.includes(e)) updateSelectionHUD();
+                if (selectedEntities.includes(e)) window.selectionHudNeedsUpdate = true;
             }
         }
     });
 }
 
 
-if (document.readyState === "complete" || document.readyState === "interactive") {
+if (document.getElementById("game-container") || document.readyState === "complete" || document.readyState === "interactive") {
     setTimeout(init, 1);
 } else {
     document.addEventListener("DOMContentLoaded", init);

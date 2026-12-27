@@ -1,4 +1,10 @@
 // --- COMBAT & DAMAGE ENGINE ---
+const _PEASANT_COMBAT_STATES = new Set(["idle", "wander", "fightmove", "attacking", "going_home", "moving", "help"]);
+const _RESOURCE_NODE_TYPES = new Set(["tree", "gold", "iron", "stone"]);
+const _STONE_STRUCTURE_TYPES = new Set(["keep", "wall_column", "gatehouse", "wall_ramp"]);
+const _UNIT_ACTOR_TYPES = new Set(["soldier", "peasant", "king"]);
+const _projLookTargetScratch = new THREE.Vector3();
+
 function handleCombat(deltaTime, combatants) {
     combatants.forEach(unit => {
         if (!unit || unit.state === "dead" || !unit.mesh || unit.state === "siege_pilot") return;
@@ -31,8 +37,9 @@ function handleCombat(deltaTime, combatants) {
                     unit.inCombatRange = true;
                     unit.targetPosition = null;
                     unit.path = null;
+                    unit.rotationY = Math.atan2(target.x - unit.x, target.z - unit.z);
                     if (unit.mesh) {
-                        unit.mesh.rotation.y = Math.atan2(target.x - unit.x, target.z - unit.z);
+                        unit.mesh.rotation.y = unit.rotationY;
                     }
                 } else {
                     unit.inCombatRange = false;
@@ -42,7 +49,7 @@ function handleCombat(deltaTime, combatants) {
             return;
         }
         // Restore worker combat filter: only idle, wandering, or manually commanded peasants will fight
-        if (unit.type === "peasant" && !["idle", "wander", "fightmove", "attacking", "going_home", "moving", "help"].includes(unit.state)) {
+        if (unit.type === "peasant" && !_PEASANT_COMBAT_STATES.has(unit.state)) {
             return;
         }
         const isFightMoving = (unit.state === "fightmove") || (unit.state === "attacking" && unit.savedFightMoveDest) || (unit.isAggro && (unit.state === "idle" || unit.state === "wander" || unit.state === "help"));
@@ -103,43 +110,54 @@ function handleCombat(deltaTime, combatants) {
             const estimatedHeightAdv = isRanged ? Math.max(0, unit.y - getTerrainHeight(unit.x, unit.z)) : 0;
             const baselineSeekLimit = Math.max(15.0, wStats.range + unit.radius + 1.0) + estimatedHeightAdv;
             const gridRange = Math.ceil(baselineSeekLimit / SPATIAL_CELL_SIZE);
-            const cellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((unit.x + 150) / SPATIAL_CELL_SIZE)));
-            const cellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((unit.z + 150) / SPATIAL_CELL_SIZE)));
+            const cellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((unit.x + MAP_HALF_W) / SPATIAL_CELL_SIZE)));
+            const cellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((unit.z + MAP_HALF_H) / SPATIAL_CELL_SIZE)));
             let bestDistSq = Infinity;
+            const enemyFactionMask = (unit.faction === "red") ? 6 : ((unit.faction === "blue") ? 5 : 7);
+            const scanRanged = (wStats.type === "bow" || wStats.type === "crossbow" || wStats.type === "catapult");
+            const unitIsCatapultLike = (unit.weapon === "Catapult" || unit.weapon === "Trebuchet" || unit.weapon === "Mangonel");
+            const unitIsRam = (unit.weapon === "Ram");
+            const unitIsBow = (wStats.type === "bow" || wStats.type === "crossbow");
+            const isExplicitFightMoving = (unit.state === "fightmove" || (unit.state === "attacking" && unit.savedFightMoveDest));
+            const baseSeekLim = Math.max(15.0, wStats.range + unit.radius + 1.0);
             // Helper to check a grid
-            const checkGrid = (gridArr) => {
+            const checkGrid = (gridArr, cellMaskArr) => {
                 for (let oz = -gridRange; oz <= gridRange; oz++) {
                     const cz = cellZ + oz;
                     if (cz < 0 || cz >= SPATIAL_HEIGHT) continue;
+                    const rowOff = cz * SPATIAL_WIDTH;
                     for (let ox = -gridRange; ox <= gridRange; ox++) {
                         const cx = cellX + ox;
                         if (cx < 0 || cx >= SPATIAL_WIDTH) continue;
-                        const cellEnts = gridArr[cz * SPATIAL_WIDTH + cx];
+                        const cIdx = rowOff + cx;
+                        if ((cellMaskArr[cIdx] & enemyFactionMask) === 0) continue;
+                        const cellEnts = gridArr[cIdx];
                         for (let k = 0; k < cellEnts.length; k++) {
                             const enemy = cellEnts[k];
-                            if (enemy.faction !== unit.faction && enemy.faction !== "neutral" && !["tree", "gold", "iron", "stone"].includes(enemy.type) && enemy.state !== "dead" && !(enemy.weapon === "Spy" && enemy.isDisguised)) {
-                                if (unit.weapon === "Catapult" || unit.weapon === "Trebuchet" || unit.weapon === "Mangonel") {
-                                    const isEnemyUnit = (enemy.type === "soldier" || enemy.type === "peasant" || enemy.type === "king");
-                                    const isExplicitFightMoving = (unit.state === "fightmove" || (unit.state === "attacking" && unit.savedFightMoveDest));
-                                    if (isEnemyUnit && !isExplicitFightMoving) continue;
+                            if (enemy.faction !== unit.faction && enemy.faction !== "neutral" && !_RESOURCE_NODE_TYPES.has(enemy.type) && enemy.state !== "dead" && !(enemy.weapon === "Spy" && enemy.isDisguised)) {
+                                if (unitIsCatapultLike) {
+                                    if (_UNIT_ACTOR_TYPES.has(enemy.type) && !isExplicitFightMoving) continue;
                                 }
-                                if (unit.weapon === "Ram" && !isStructureEntity(enemy)) continue;
-                                const isEnemyStone = (enemy.material === "stone" || enemy.type === "keep" || enemy.type === "wall_column" || enemy.type === "gatehouse" || enemy.type === "wall_ramp");
-                                if ((wStats.type === "bow" || wStats.type === "crossbow") && isEnemyStone) continue;
+                                if (unitIsRam && !isStructureEntity(enemy)) continue;
+                                const isEnemyStone = (enemy.material === "stone" || _STONE_STRUCTURE_TYPES.has(enemy.type));
+                                if (unitIsBow && isEnemyStone) continue;
                                 if (unit.ignoreWallsTimer > 0 && isEnemyStone) continue;
                                 const dx = enemy.x - unit.x;
                                 const dy = enemy.y - unit.y;
                                 const dz = enemy.z - unit.z;
                                 const distSq = dx*dx + dy*dy + dz*dz;
                                 if (enemy.weapon === "Assassin" && distSq > 225.0) continue;
-                                const isRanged = (wStats.type === "bow" || wStats.type === "crossbow" || wStats.type === "catapult");
-                                if (!isRanged && Math.abs(dy) > 2.5 && unit.weapon !== "Assassin") {
-                                    const uIdx = Math.max(0, Math.min(89999, Math.round(unit.z + 150) * 300 + Math.round(unit.x + 150)));
-                                    const eIdx = Math.max(0, Math.min(89999, Math.round(enemy.z + 150) * 300 + Math.round(enemy.x + 150)));
+                                if (!scanRanged && Math.abs(dy) > 2.5 && unit.weapon !== "Assassin") {
+                                    const ux = Math.max(0, Math.min(MAP_MAX_X, Math.round(unit.x) + MAP_HALF_W));
+                                    const uz = Math.max(0, Math.min(MAP_MAX_Z, Math.round(unit.z) + MAP_HALF_H));
+                                    const ex = Math.max(0, Math.min(MAP_MAX_X, Math.round(enemy.x) + MAP_HALF_W));
+                                    const ez = Math.max(0, Math.min(MAP_MAX_Z, Math.round(enemy.z) + MAP_HALF_H));
+                                    const uIdx = uz * MAP_WIDTH + ux;
+                                    const eIdx = ez * MAP_WIDTH + ex;
                                     if (typeof regionGrid !== "undefined" && regionGrid[uIdx] !== regionGrid[eIdx]) continue;
                                 }
-                                const exactHeightAdv = isRanged ? Math.max(0, unit.y - enemy.y) : 0;
-                                const exactSeekLimit = Math.max(15.0, wStats.range + unit.radius + 1.0) + exactHeightAdv;
+                                const exactHeightAdv = scanRanged ? Math.max(0, unit.y - enemy.y) : 0;
+                                const exactSeekLimit = baseSeekLim + exactHeightAdv;
                                 if (distSq < bestDistSq && distSq <= exactSeekLimit * exactSeekLimit) {
                                     bestDistSq = distSq;
                                     target = enemy;
@@ -149,8 +167,9 @@ function handleCombat(deltaTime, combatants) {
                     }
                 }
             };
-            checkGrid(unitGrid);
-            checkGrid(buildingGrid);
+            checkGrid(unitGrid, unitCellFactionMask);
+            if (buildingGridDirty) rebuildBuildingGrid();
+            checkGrid(buildingGrid, buildingCellFactionMask);
         }
         if (target) {
             const isRanged = (wStats.type === "bow" || wStats.type === "crossbow" || wStats.type === "catapult");
@@ -231,7 +250,8 @@ function handleCombat(deltaTime, combatants) {
         }
         if (inRange) {
             if (unit.weapon === "Catapult" || unit.weapon === "Trebuchet" || unit.weapon === "Mangonel" || unit.weapon === "Ram") {
-                if (unit.mesh) unit.mesh.rotation.y = Math.atan2(target.x - unit.x, target.z - unit.z);
+                unit.rotationY = Math.atan2(target.x - unit.x, target.z - unit.z);
+                if (unit.mesh) unit.mesh.rotation.y = unit.rotationY;
             }
             if (unit.weapon === "Ram") {
                 if (unit._lastRamTarget !== target) {
@@ -284,13 +304,22 @@ function handleCombat(deltaTime, combatants) {
                     }
                     dealDamage(unit, target, wStats.dmg);
                     spawnSlashEffect(target.x, target.y + target.height * 0.5, target.z);
+                    if (typeof playSfxAt === "function") {
+                        if (unit.weapon === "Ram") {
+                            playSfxAt("ram_hit", target.x, target.z);
+                        } else if (unit.weapon === "Mace" || unit.weapon === "Axe" || unit.weapon === "Halberd" || unit.weapon === "Poleaxe" || unit.weapon === "Doppelsoldner" || unit.weapon === "Brute" || unit.weapon === "Pike") {
+                            playSfxAt("melee_heavy", target.x, target.z);
+                        } else {
+                            playSfxAt("melee_clash", target.x, target.z);
+                        }
+                    }
                     if (unit.weapon === "Ram") {
                         unit.timeStationary = 0;
                     }
                     if (unit.weapon === "Doppelsoldner") {
                         const hits = getEntitiesInSplashRadius(unit.x, unit.z, 2.0, unit.y, 1.8);
                         hits.forEach(hit => {
-                            if (hit.ent !== target && hit.ent.faction !== unit.faction && hit.ent.state !== "dead" && !["tree","gold","iron","stone"].includes(hit.ent.type)) {
+                            if (hit.ent !== target && hit.ent.faction !== unit.faction && hit.ent.state !== "dead" && !_RESOURCE_NODE_TYPES.has(hit.ent.type)) {
                                 if (hasMeleeLineOfSight(unit, hit.ent)) {
                                     dealDamage(unit, hit.ent, 17);
                                     spawnSlashEffect(hit.ent.x, hit.ent.y + hit.ent.height * 0.5, hit.ent.z);
@@ -299,7 +328,8 @@ function handleCombat(deltaTime, combatants) {
                         });
                     }
                 }
-                if (unit.mesh) unit.mesh.rotation.y = Math.atan2(target.x - unit.x, target.z - unit.z);
+                unit.rotationY = Math.atan2(target.x - unit.x, target.z - unit.z);
+                if (unit.mesh) unit.mesh.rotation.y = unit.rotationY;
             }
             // Stop chasing if we hit range limit
             if (unit.state === "attacking" || unit.state === "attack_ground") {
@@ -386,6 +416,34 @@ function calculateInterception(attackerPos, targetPos, targetVelocity, projectil
 }
 // --- PROJECTILE SYSTEMS ---
 const PROJ_POOL = [];
+const PROJ_FREE_LIST = { Trebuchet: [], Catapult: [], Mangonel: [], Slinger: [], Ballista: [], Arrow: [] };
+function releasePooledProjectile(group) {
+    if (!group) return;
+    if (group.userData && group.userData.poolObj) {
+        const po = group.userData.poolObj;
+        if (!po.active) return;
+        group.visible = false;
+        po.active = false;
+        if (!PROJ_FREE_LIST[po.poolType]) PROJ_FREE_LIST[po.poolType] = [];
+        PROJ_FREE_LIST[po.poolType].push(po);
+    } else {
+        scene.remove(group);
+        disposeHierarchy(group);
+    }
+}
+function releaseAllPooledProjectiles() {
+    for (let k in PROJ_FREE_LIST) PROJ_FREE_LIST[k].length = 0;
+    for (let i = 0; i < PROJ_POOL.length; i++) {
+        const entry = PROJ_POOL[i];
+        entry.active = false;
+        if (entry.group) entry.group.visible = false;
+        if (!PROJ_FREE_LIST[entry.poolType]) PROJ_FREE_LIST[entry.poolType] = [];
+        PROJ_FREE_LIST[entry.poolType].push(entry);
+    }
+}
+window.releasePooledProjectile = releasePooledProjectile;
+window.releaseAllPooledProjectiles = releaseAllPooledProjectiles;
+
 const PROJ_GEO = {
     Trebuchet: getSharedGeo('SphereGeometry', 0.45, 8, 8),
     Catapult: getSharedGeo('SphereGeometry', 0.3, 8, 8),
@@ -394,8 +452,8 @@ const PROJ_GEO = {
 };
 const PROJ_MAT = {
     Rock: getSharedMaterial(0x9e9e9e ),
-    ArrowWood: new THREE.MeshBasicMaterial({ color: 0x4e342e }),
-    Feather: new THREE.MeshBasicMaterial({ color: 0xffffff })
+    ArrowWood: registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0x4e342e })),
+    Feather: registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0xffffff }))
 };
 // Initialize arrow and ballista geometries safely
 const arrGeo = getSharedGeo('CylinderGeometry', 0.01, 0.01, 0.5, 4); arrGeo.rotateX(Math.PI / 2); PROJ_GEO.Arrow = arrGeo;
@@ -406,15 +464,16 @@ PROJ_GEO.BallistaFeather = getSharedGeo('BoxGeometry', 0.05, 0.08, 0.12);
 function getPooledProjectile(weapon) {
     const poolType = (weapon === "Trebuchet" || weapon === "Catapult" || weapon === "Mangonel" || weapon === "Slinger") ? weapon : 
                      (weapon === "Ballista") ? "Ballista" : "Arrow";
-    for (let i = 0; i < PROJ_POOL.length; i++) {
-        if (PROJ_POOL[i].poolType === poolType && !PROJ_POOL[i].active) {
-            PROJ_POOL[i].active = true;
-            PROJ_POOL[i].group.visible = true;
-            return PROJ_POOL[i].group;
-        }
+    const freeStack = PROJ_FREE_LIST[poolType];
+    if (freeStack && freeStack.length > 0) {
+        const entry = freeStack.pop();
+        entry.active = true;
+        entry.group.visible = true;
+        return entry.group;
     }
     const arrowGroup = new THREE.Group();
-    arrowGroup.userData.poolObj = { poolType: poolType, active: true, group: arrowGroup };
+    const poolEntry = { poolType: poolType, active: true, group: arrowGroup };
+    setMeshUserDataRef(arrowGroup, "poolObj", poolEntry);
     
     if (poolType === "Trebuchet" || poolType === "Catapult" || poolType === "Mangonel" || poolType === "Slinger") {
         const boulder = new THREE.Mesh(PROJ_GEO[poolType], PROJ_MAT.Rock);
@@ -426,7 +485,7 @@ function getPooledProjectile(weapon) {
         arrowGroup.add(arrow);
         arrowGroup.add(feather);
     }
-    PROJ_POOL.push(arrowGroup.userData.poolObj);
+    PROJ_POOL.push(poolEntry);
     scene.add(arrowGroup);
     return arrowGroup;
 }
@@ -501,6 +560,15 @@ function spawnProjectile(attacker, target, damage) {
     // Damage drop-off: reduce damage by 1 for every 10 units of distance
     const dmgReduction = isCatapult ? 0 : Math.floor(effectiveDist / 10);
     const finalDmg = Math.max(1, damage - dmgReduction);
+    if (typeof playSfxAt === "function") {
+        if (isCatapult) {
+            playSfxAt("siege_launch", startX, startZ);
+        } else if (attacker.weapon === "Crossbow" || attacker.weapon === "Ballista") {
+            playSfxAt("crossbow_shoot", startX, startZ);
+        } else {
+            playSfxAt("bow_shoot", startX, startZ);
+        }
+    }
     projectiles.push({
         mesh: arrowGroup,
         startX: startX,
@@ -523,8 +591,8 @@ function spawnProjectile(attacker, target, damage) {
 }
 function getEntitiesInSplashRadius(x, z, radius, y = null, maxDy = null) {
     const results = [];
-    const cellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((x + 150) / SPATIAL_CELL_SIZE)));
-    const cellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((z + 150) / SPATIAL_CELL_SIZE)));
+    const cellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((x + MAP_HALF_W) / SPATIAL_CELL_SIZE)));
+    const cellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((z + MAP_HALF_H) / SPATIAL_CELL_SIZE)));
     for (let oz = -1; oz <= 1; oz++) {
         const cz = cellZ + oz;
         if (cz < 0 || cz >= SPATIAL_HEIGHT) continue;
@@ -570,12 +638,12 @@ function updateProjectiles(deltaTime, activeShields) {
         const arcY = Math.sin(t * Math.PI) * p.arcHeight;
         p.y = p.startY + (targetY - p.startY) * t + arcY;
         p.mesh.position.set(p.x, p.y, p.z);
-        const lookTarget = new THREE.Vector3(
+        _projLookTargetScratch.set(
             p.startX + (targetX - p.startX) * (t + 0.05),
             p.startY + (targetY - p.startY) * (t + 0.05) + Math.sin(Math.min(t + 0.05, 1.0) * Math.PI) * p.arcHeight,
             p.startZ + (targetZ - p.startZ) * (t + 0.05)
         );
-        p.mesh.lookAt(lookTarget);
+        p.mesh.lookAt(_projLookTargetScratch);
         let crashed = false;
         let crashEntity = null;
         if (t < 1.0) {
@@ -625,6 +693,7 @@ function updateProjectiles(deltaTime, activeShields) {
             const isExplosive = (p.attacker.weapon === "Catapult" || p.attacker.weapon === "Trebuchet" || p.attacker.weapon === "Mangonel");
             
             if (isExplosive) {
+                if (typeof playSfxAt === "function") playSfxAt("siege_impact", p.x, p.z);
                 let hitAnything = false;
                 const splashRadius = p.attacker.weapon === "Mangonel" ? 0.4 : 0.5;
                 let potentialHits = getEntitiesInSplashRadius(p.x, p.z, splashRadius).filter(h => h.ent !== p.attacker);
@@ -668,6 +737,7 @@ function updateProjectiles(deltaTime, activeShields) {
                 if (crashed) {
                     if (crashEntity) {
                         dealDamage(p.attacker, crashEntity, p.damage);
+                        if (typeof playSfxAt === "function") playSfxAt("arrow_hit", p.x, p.z);
                     }
                     spawnFloatingText("Blocked!", p.x, p.y + 0.5, p.z, 0x757575);
                 } else {
@@ -694,18 +764,13 @@ function updateProjectiles(deltaTime, activeShields) {
                     }
                     if (hitEntity) {
                         dealDamage(p.attacker, hitEntity, p.damage);
+                        if (typeof playSfxAt === "function") playSfxAt("arrow_hit", p.x, p.z);
                     } else {
                         if (showMissIndicators) spawnFloatingText("Missed!", p.x, p.y + 0.5, p.z, 0x757575);
                     }
                 }
             }
-            if (p.mesh.userData && p.mesh.userData.poolObj) {
-                p.mesh.visible = false;
-                p.mesh.userData.poolObj.active = false;
-            } else {
-                scene.remove(p.mesh);
-                disposeHierarchy(p.mesh);
-            }
+            releasePooledProjectile(p.mesh);
             projectiles[i] = projectiles[projectiles.length - 1];
             projectiles.pop();
         }

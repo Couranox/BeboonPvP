@@ -14,10 +14,10 @@ function handleSpawning(deltaTime) {
                         const dist = (entity.radius || 0.5) + 1.5;
                         const px = entity.x + Math.cos(angle) * dist;
                         const pz = entity.z + Math.sin(angle) * dist;
-                        const cx = Math.floor(px) + 150;
-                        const cz = Math.floor(pz) + 150;
-                        if (cx >= 0 && cx < 300 && cz >= 0 && cz < 300) {
-                            const pg = pathGrid[cz * 300 + cx];
+                        const cx = Math.floor(px) + MAP_HALF_W;
+                        const cz = Math.floor(pz) + MAP_HALF_H;
+                        if (cx >= 0 && cx < MAP_WIDTH && cz >= 0 && cz < MAP_HEIGHT) {
+                            const pg = pathGrid[cz * MAP_WIDTH + cx];
                             if (!pg || (pg.length !== 0 && !pg.isBuilding)) {
                                 spawnPt = {x: px, z: pz};
                                 break;
@@ -91,14 +91,14 @@ function handlePeasantWander(entity, deltaTime) {
         let hasBarracksGoods = false;
         for (let key in entity.wagon) {
             if (entity.wagon[key] > 0) {
-                if (["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem"].includes(key)) hasKeepGoods = true;
+                if (["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem", "fine_wares"].includes(key)) hasKeepGoods = true;
                 else hasBarracksGoods = true;
             }
         }
         if (hasKeepGoods && keep) {
             const dist = Math.hypot(entity.x - keep.x, entity.z - keep.z);
             if (dist <= 6.0) {
-                ["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem"].forEach(res => {
+                ["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem", "fine_wares"].forEach(res => {
                     if (entity.wagon[res] > 0) {
                         if (isEconomyFaction(entity.faction)) {
                             const fRes = getFactionResources(entity.faction);
@@ -194,26 +194,28 @@ function handlePeasantWander(entity, deltaTime) {
             const distToKeepTrue = Math.hypot(dx, dz);
             if (distToKeepTrue <= 6.0) {
                 const fRes = getFactionResources(entity.faction);
-                if (entity.payloadResource && ["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem"].includes(entity.payloadResource.toLowerCase())) {
-                    const rKey = entity.payloadResource.toLowerCase();
-                    if (isEconomyFaction(entity.faction)) fRes[rKey] = (fRes[rKey] || 0) + entity.payloadAmount;
-                    spawnFloatingText("+" + entity.payloadAmount + " " + rKey.toUpperCase(), keep.x, keep.y + 4.0, keep.z, 0xffffff);
+                const normPayloadKey = entity.payloadResource ? entity.payloadResource.toLowerCase().replace(/\s+/g, "_") : "";
+                if (normPayloadKey && ["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem", "fine_wares"].includes(normPayloadKey)) {
+                    if (isEconomyFaction(entity.faction)) fRes[normPayloadKey] = (fRes[normPayloadKey] || 0) + entity.payloadAmount;
+                    spawnFloatingText("+" + entity.payloadAmount + " " + normPayloadKey.toUpperCase(), keep.x, keep.y + 4.0, keep.z, 0xffffff);
                 } else if (entity.craftedItem && entity.payloadAmount > 0) {
                     if (isEconomyFaction(entity.faction)) {
-                        const targetDrop = findNearestMilitaryDropoff(entity.x, entity.z, entity.faction) || keep;
-                        if (targetDrop.type === "barracks") {
+                        const cKey = entity.craftedItem.toLowerCase().replace(/\s+/g, "_");
+                        const isLux = ["premium_food", "brew", "furniture", "gem", "fine_wares"].includes(cKey);
+                        const targetDrop = (isLux ? findNearestDropoff(entity.x, entity.z, entity.faction) : findNearestMilitaryDropoff(entity.x, entity.z, entity.faction)) || keep;
+                        if (targetDrop.type === "barracks" && !isLux) {
                             targetDrop.inventory[entity.craftedItem] = (targetDrop.inventory[entity.craftedItem] || 0) + entity.payloadAmount;
                         } else if (targetDrop.type === "loadhouse") {
                             targetDrop.storage = targetDrop.storage || {};
-                            targetDrop.storage[entity.craftedItem] = (targetDrop.storage[entity.craftedItem] || 0) + entity.payloadAmount;
+                            const sKey = isLux ? cKey : entity.craftedItem;
+                            targetDrop.storage[sKey] = (targetDrop.storage[sKey] || 0) + entity.payloadAmount;
                         } else if (targetDrop.type === "keep") {
-                            const cKey = entity.craftedItem.toLowerCase();
                             if (fRes[cKey] !== undefined) fRes[cKey] += entity.payloadAmount;
                         }
                     }
                     spawnFloatingText("+" + entity.payloadAmount + " " + entity.craftedItem, keep.x, keep.y + 4.0, keep.z, 0xd4af37);
                 } else if (entity.payloadAmount > 0) {
-                    const rKey = (entity.payloadResource || "wood").toLowerCase();
+                    const rKey = (entity.payloadResource || "wood").toLowerCase().replace(/\s+/g, "_");
                     if (isEconomyFaction(entity.faction)) fRes[rKey] = (fRes[rKey] || 0) + entity.payloadAmount;
                     spawnFloatingText("+" + entity.payloadAmount + " " + rKey.toUpperCase(), keep.x, keep.y + 4.0, keep.z, 0xffffff);
                 }
@@ -269,114 +271,141 @@ function handlePeasantWander(entity, deltaTime) {
         entity.targetPosition = new THREE.Vector3(tx, getTerrainHeight(tx, tz), tz);
     }
 }
-function buildCarriedMap(faction, skipUnit = null) {
-    let carriedMap = new Map();
-    const plannedWalls = entities.filter(e => e.faction === faction && e.isPlanned && e.state !== "dead" && !e.isUnreachable && (e.type === "wall_column" || e.type === "gatehouse" || e.type === "wall_ramp" || e.type === "tower"));
-    const keep = (window.__gameStateCache ? (faction === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
+function _getPlannedWallSortCat(e) {
+    if (e.type === "gatehouse") return 4;
+    if (e.type === "wall_ramp") return 3;
+    if (e.type === "tower" || e.type === "tower_tile") return 2;
+    if (e.type === "wall_column") return 1;
+    return 0;
+}
+
+function _sortPlannedWallsInPlace(plannedWalls, keep) {
+    if (plannedWalls.length <= 1) return;
+    if (keep) {
+        for (let i = 0; i < plannedWalls.length; i++) {
+            const w = plannedWalls[i];
+            if (w.type === "wall_column") {
+                w._sortRDist = Math.round(Math.hypot(w.x - keep.x, w.z - keep.z));
+                w._sortAng = Math.atan2(w.z - keep.z, w.x - keep.x);
+            }
+        }
+    }
     plannedWalls.sort((a, b) => {
-        const getCat = (e) => {
-            if (e.type === "gatehouse") return 4;
-            if (e.type === "wall_ramp") return 3;
-            if (e.type === "tower" || e.type === "tower_tile") return 2;
-            if (e.type === "wall_column") return 1;
-            return 0;
-        };
-        const cA = getCat(a);
-        const cB = getCat(b);
+        const cA = _getPlannedWallSortCat(a);
+        const cB = _getPlannedWallSortCat(b);
         if (cA !== cB) return cB - cA;
         const idxA = a.commandIndex || 0;
         const idxB = b.commandIndex || 0;
         if (idxA !== idxB) return idxA - idxB;
         if (a.type === "wall_ramp" && b.type === "wall_ramp") return (b.height || 0) - (a.height || 0);
         if (a.type === "wall_column" && b.type === "wall_column" && keep) {
-            let dA = Math.hypot(a.x - keep.x, a.z - keep.z);
-            let dB = Math.hypot(b.x - keep.x, b.z - keep.z);
-            let rA = Math.round(dA);
-            let rB = Math.round(dB);
-            if (rA !== rB) return rB - rA;
-            let angA = Math.atan2(a.z - keep.z, a.x - keep.x);
-            let angB = Math.atan2(b.z - keep.z, b.x - keep.x);
-            return angA - angB;
+            if (a._sortRDist !== b._sortRDist) return b._sortRDist - a._sortRDist;
+            return a._sortAng - b._sortAng;
         }
         return 0;
     });
-    entities.forEach(p => {
+}
+
+const _plannedWallsCache = { red: null, blue: null };
+const _plannedWallsIndexMap = { red: null, blue: null };
+const _plannedWallsCacheTick = { red: -1, blue: -1 };
+function invalidatePlannedWallsCache(faction) {
+    if (faction === "red" || faction === "blue") {
+        _plannedWallsCacheTick[faction] = -1;
+    } else {
+        _plannedWallsCacheTick.red = -1;
+        _plannedWallsCacheTick.blue = -1;
+    }
+}
+window.invalidatePlannedWallsCache = invalidatePlannedWallsCache;
+
+function _getSortedPlannedWallsForFaction(faction) {
+    const fKey = faction === "blue" ? "blue" : "red";
+    if (_plannedWallsCacheTick[fKey] === simTick && _plannedWallsCache[fKey] !== null) {
+        return { walls: _plannedWallsCache[fKey], indexMap: _plannedWallsIndexMap[fKey] };
+    }
+    const plannedSrc = (window.__gameStateCache && window.__gameStateCache.plannedBuildings && window.__gameStateCache._tick === simTick)
+        ? window.__gameStateCache.plannedBuildings
+        : entities;
+    const plannedWalls = [];
+    for (let i = 0; i < plannedSrc.length; i++) {
+        const e = plannedSrc[i];
+        if (e.faction === fKey && e.isPlanned && e.state !== "dead" && !e.isUnreachable && (e.type === "wall_column" || e.type === "gatehouse" || e.type === "wall_ramp" || e.type === "tower")) {
+            plannedWalls.push(e);
+        }
+    }
+    const keep = (window.__gameStateCache ? (fKey === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
+    _sortPlannedWallsInPlace(plannedWalls, keep);
+    const wallIndexMap = new Map();
+    for (let i = 0; i < plannedWalls.length; i++) {
+        wallIndexMap.set(plannedWalls[i], i);
+    }
+    _plannedWallsCache[fKey] = plannedWalls;
+    _plannedWallsIndexMap[fKey] = wallIndexMap;
+    _plannedWallsCacheTick[fKey] = simTick;
+    return { walls: plannedWalls, indexMap: wallIndexMap };
+}
+
+function buildCarriedMap(faction, skipUnit = null) {
+    const carriedMap = new Map();
+    const cached = _getSortedPlannedWallsForFaction(faction);
+    const plannedWalls = cached.walls;
+    const wallIndexMap = cached.indexMap;
+    const unitSrc = (window.__activeUnits && window.__gameStateCache && window.__gameStateCache._tick === simTick)
+        ? window.__activeUnits
+        : entities;
+    for (let ui = 0; ui < unitSrc.length; ui++) {
+        const p = unitSrc[ui];
         if (p.type === "peasant" && p.faction === faction && p !== skipUnit && p.state !== "dead" && !p.isDead && (p.state === "constructing_fetching" || p.state === "constructing_delivering") && p.workerBuilding && p.workerBuilding.state !== "dead" && p.workerBuilding.isPlanned) {
             let cap = (p.payloadAmount || 0) + (p.intendedFetchAmount || 0);
-            if (p.workerBuilding.type === "wall_column" || p.workerBuilding.type === "gatehouse" || p.workerBuilding.type === "wall_ramp" || p.workerBuilding.type === "tower") {
-                let startIndex = plannedWalls.indexOf(p.workerBuilding);
-                if (startIndex !== -1) {
-                    let bx = p.workerBuilding.x;
-                    let bz = p.workerBuilding.z;
+            const wb = p.workerBuilding;
+            if (wb.type === "wall_column" || wb.type === "gatehouse" || wb.type === "wall_ramp" || wb.type === "tower") {
+                const startIndex = wallIndexMap.get(wb);
+                if (startIndex !== undefined) {
+                    const pType = p.payloadResource || wb.material || "stone";
                     for (let i = startIndex; i < plannedWalls.length && cap > 0; i++) {
-                        let w = plannedWalls[i];
-                        let wType = w.material || ((w.type === "wall_column" || w.type === "gatehouse" || w.type === "wall_ramp" || w.type === "tower") ? "stone" : "wood");
-                        let pType = p.payloadResource || p.workerBuilding.material || ((p.workerBuilding.type === "wall_column" || p.workerBuilding.type === "gatehouse" || p.workerBuilding.type === "wall_ramp" || p.workerBuilding.type === "tower") ? "stone" : "wood");
+                        const w = plannedWalls[i];
+                        const wType = w.material || "stone";
                         if (wType !== pType) continue;
-                        let wCost = w.resourcesNeededTotal - w.resourcesDelivered - (carriedMap.get(w) || 0);
+                        const wCost = w.resourcesNeededTotal - w.resourcesDelivered - (carriedMap.get(w) || 0);
                         if (wCost > 0) {
-                            let take = Math.min(cap, wCost);
+                            const take = Math.min(cap, wCost);
                             carriedMap.set(w, (carriedMap.get(w) || 0) + take);
                             cap -= take;
                         }
                     }
                 }
             } else {
-                carriedMap.set(p.workerBuilding, (carriedMap.get(p.workerBuilding) || 0) + cap);
+                carriedMap.set(wb, (carriedMap.get(wb) || 0) + cap);
             }
         }
-    });
+    }
     return carriedMap;
 }
 function findNextChainedWall(unit, isFetching = false, fallbackRef = null) {
-    let plannedWalls = entities.filter(e => {
-        if (!e.isPlanned || e.isUnreachable || e.faction !== unit.faction) return false;
-        if (e.type !== "wall_column" && e.type !== "gatehouse" && e.type !== "wall_ramp" && e.type !== "tower") return false;
-        let eType = e.material || ((e.type === "wall_column" || e.type === "gatehouse" || e.type === "wall_ramp" || e.type === "tower" || e.type === "tower_tile") ? "stone" : "wood");
-        if (unit.payloadResource && eType !== unit.payloadResource) return false;
-        return true;
-    });
+    const cached = _getSortedPlannedWallsForFaction(unit.faction);
+    const allSorted = cached.walls;
+    const plannedWalls = [];
+    for (let i = 0; i < allSorted.length; i++) {
+        const e = allSorted[i];
+        if (!e.isPlanned || e.isUnreachable || e.state === "dead") continue;
+        const eType = e.material || "stone";
+        if (unit.payloadResource && eType !== unit.payloadResource) continue;
+        plannedWalls.push(e);
+    }
     if (plannedWalls.length > 0) {
         const keep = (window.__gameStateCache ? (unit.faction === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
-        plannedWalls.sort((a, b) => {
-            const getCat = (e) => {
-                if (e.type === "gatehouse") return 4;
-                if (e.type === "wall_ramp") return 3;
-                if (e.type === "tower" || e.type === "tower_tile") return 2;
-                if (e.type === "wall_column") return 1;
-                return 0;
-            };
-            const cA = getCat(a);
-            const cB = getCat(b);
-            if (cA !== cB) return cB - cA;
-            const idxA = a.commandIndex || 0;
-            const idxB = b.commandIndex || 0;
-            if (idxA !== idxB) return idxA - idxB;
-            if (a.type === "wall_ramp" && b.type === "wall_ramp") return (b.height || 0) - (a.height || 0);
-            if (a.type === "wall_column" && b.type === "wall_column" && keep) {
-                let dA = Math.hypot(a.x - keep.x, a.z - keep.z);
-                let dB = Math.hypot(b.x - keep.x, b.z - keep.z);
-                let rA = Math.round(dA);
-                let rB = Math.round(dB);
-                if (rA !== rB) return rB - rA;
-                let angA = Math.atan2(a.z - keep.z, a.x - keep.x);
-                let angB = Math.atan2(b.z - keep.z, b.x - keep.x);
-                return angA - angB;
-            }
-            return 0;
-        });
         let currentlyCarriedMap = buildCarriedMap(unit.faction, unit);
         let bestWall = null;
         let bestScore = -Infinity;
-        plannedWalls.forEach((w, index) => {
-            let needed = w.resourcesNeededTotal - w.resourcesDelivered;
-            if (needed <= 0) return;
-            let carried = currentlyCarriedMap.get(w) || 0;
-            let isClaimed = carried >= needed;
-            let refX = unit.workerBuilding ? unit.workerBuilding.x : (fallbackRef ? fallbackRef.x : unit.x);
-            let refZ = unit.workerBuilding ? unit.workerBuilding.z : (fallbackRef ? fallbackRef.z : unit.z);
-            let distToRef = Math.hypot(w.x - refX, w.z - refZ);
-            let distToKeep = keep ? Math.hypot(w.x - keep.x, w.z - keep.z) : 0;
+        const refX = unit.workerBuilding ? unit.workerBuilding.x : (fallbackRef ? fallbackRef.x : unit.x);
+        const refZ = unit.workerBuilding ? unit.workerBuilding.z : (fallbackRef ? fallbackRef.z : unit.z);
+        for (let i = 0; i < plannedWalls.length; i++) {
+            const w = plannedWalls[i];
+            const needed = w.resourcesNeededTotal - w.resourcesDelivered;
+            if (needed <= 0) continue;
+            const distToRef = Math.hypot(w.x - refX, w.z - refZ);
+            const distToKeep = keep ? Math.hypot(w.x - keep.x, w.z - keep.z) : 0;
             let score = distToKeep - distToRef;
             
             // Prioritize gatehouses, ramps, and towers slightly by adding to their score
@@ -390,21 +419,31 @@ function findNextChainedWall(unit, isFetching = false, fallbackRef = null) {
                 bestScore = score;
                 bestWall = w;
             }
-        });
+        }
         if (bestWall) {
             if (!isFetching) {
                 let cost = bestWall.resourcesNeededTotal - bestWall.resourcesDelivered;
                 if (unit.payloadAmount <= cost) { // Steal if building this wall would leave them with 0 stone
                     let needed = 20 - unit.payloadAmount; // Fill up their payload to max (20)
-                    let donors = entities.filter(e => 
-                        e !== unit && 
-                        e.faction === unit.faction && 
-                        e.state === "constructing_delivering" && 
-                        e.payloadResource === unit.payloadResource && 
-                        e.payloadAmount > 0 && 
-                        e.workerBuilding && 
-                        (e.workerBuilding.type === "wall_column" || e.workerBuilding.type === "gatehouse" || e.workerBuilding.type === "wall_ramp" || e.workerBuilding.type === "tower")
-                    ).sort((a, b) => b.payloadAmount - a.payloadAmount);
+                    const unitSrc = (window.__activeUnits && window.__gameStateCache && window.__gameStateCache._tick === simTick)
+                        ? window.__activeUnits
+                        : entities;
+                    const donors = [];
+                    for (let di = 0; di < unitSrc.length; di++) {
+                        const e = unitSrc[di];
+                        if (
+                            e !== unit &&
+                            e.faction === unit.faction &&
+                            e.state === "constructing_delivering" &&
+                            e.payloadResource === unit.payloadResource &&
+                            e.payloadAmount > 0 &&
+                            e.workerBuilding &&
+                            (e.workerBuilding.type === "wall_column" || e.workerBuilding.type === "gatehouse" || e.workerBuilding.type === "wall_ramp" || e.workerBuilding.type === "tower")
+                        ) {
+                            donors.push(e);
+                        }
+                    }
+                    donors.sort((a, b) => b.payloadAmount - a.payloadAmount);
                     for (let donor of donors) {
                         let take = Math.min(donor.payloadAmount, needed);
                         donor.payloadAmount -= take;
@@ -510,7 +549,7 @@ function refundBlueprintResources(b) {
 }
 function completeBuilding(b) {
     if (b.replacesEntityId) {
-        const oldE = entities.find(e => e.id === b.replacesEntityId);
+        const oldE = getEntityById(b.replacesEntityId);
         if (oldE) {
             let rType = oldE.material || ((oldE.type === "wall_column" || oldE.type === "gatehouse" || oldE.type === "wall_ramp") ? "stone" : "wood");
             let refund = oldE.resourcesNeededTotal ? Math.floor(oldE.resourcesNeededTotal / 2) : 0;
@@ -520,7 +559,7 @@ function completeBuilding(b) {
     }
     if (b.replacesEntityIds) {
         b.replacesEntityIds.forEach(id => {
-            const oldE = entities.find(e => e.id === id);
+            const oldE = getEntityById(id);
             if (oldE) {
                 let rType = oldE.material || ((oldE.type === "wall_column" || oldE.type === "gatehouse" || oldE.type === "wall_ramp") ? "stone" : "wood");
                 let refund = oldE.resourcesNeededTotal ? Math.floor(oldE.resourcesNeededTotal / 2) : 0;
@@ -535,15 +574,26 @@ function completeBuilding(b) {
     needsRegionGridUpdate = true;
     consumeBlueprintResources(b);
     b.isPlanned = false;
+    window.minimapBgDirty = true;
+    invalidatePlannedWallsCache(b.faction);
     if (b.type === "tower" && b.childTiles) {
         b.childTiles.forEach(tileId => {
-            let tile = entities.find(e => e.id === tileId);
-            if (tile) tile.isPlanned = false;
+            let tile = getEntityById(tileId);
+            if (tile) {
+                tile.isPlanned = false;
+                tile._staticQueued = false;
+                enqueuePendingStaticEntity(tile);
+            }
         });
     }
     if (b.type === "wall_column" || b.type === "gatehouse" || b.type === "tower") {
-        scene.remove(b.mesh);
+        if (b.mesh) {
+            if (b.selectionRing) b.mesh.remove(b.selectionRing);
+            scene.remove(b.mesh);
+            disposeHierarchy(b.mesh);
+        }
         b.mesh = buildEntityMesh(b);
+        if (b.selectionRing) b.mesh.add(b.selectionRing);
         b.mesh.position.set(b.x, b.y, b.z);
         scene.add(b.mesh);
         updateWallNeighborsAround([{x: b.x, z: b.z}]);
@@ -556,11 +606,82 @@ function completeBuilding(b) {
             }
         });
         b.mesh.scale.y = 1.0;
+        b._staticQueued = false;
+        enqueuePendingStaticEntity(b);
     }
     buildingGridDirty = true;
     showStatusLog(b.faction.toUpperCase() + " " + b.type + " constructed!");
         updateUI();
 }
+const _MASS_CARRYING_STATES = new Set(["returning_payload", "gather_returning", "constructing_fetching", "worker_fetching", "woodcutter_delivering", "miner_delivering", "farmer_walking_to_keep", "loadhouse_peasant_delivering", "loadhouse_peasant_fetching"]);
+const _MASS_WORK_STATES = new Set(["constructing_delivering", "repairing", "woodcutter_walking_to_tree", "miner_returning", "farmer_walking_to_farm", "worker_returning_to_shop", "worker_returning_to_shop_with_materials"]);
+const _REPAIR_STONE_TYPES = new Set(["wall_column", "gatehouse", "wall_ramp", "tower", "barracks", "keep"]);
+const _REPAIR_WALL_REACH_TYPES = new Set(["wall_column", "wall_ramp", "gatehouse", "tower", "tower_tile"]);
+const _CONSTRUCT_FETCH_RADIUS_STATES = new Set(["constructing_fetching", "returning_payload", "wagon_delivering", "loadhouse_peasant_delivering", "loadhouse_peasant_fetching", "worker_fetching", "worker_delivering_item", "woodcutter_delivering", "miner_delivering", "farmer_walking_to_keep"]);
+const _CONSTRUCT_DELIVER_RADIUS_STATES = new Set(["constructing_delivering", "repairing", "training", "siege_training", "worker_returning_to_shop", "worker_returning_to_shop_with_materials", "woodcutter_walking_to_hut", "miner_returning", "farmer_walking_to_farm", "loadhouse_worker", "loadhouse_fetching_horse", "going_home", "miner", "farmer", "shop_worker", "market_worker"]);
+
+const _pushResultScratch = { dx: 0, dz: 0, rejX: 0, rejZ: 0 };
+function isUnitOnAnySiegeTower(u, activeSiegeTowers) {
+    if (!activeSiegeTowers || activeSiegeTowers.length === 0) return false;
+    for (let t = 0; t < activeSiegeTowers.length; t++) {
+        const st = activeSiegeTowers[t];
+        if (st.state !== "dead" && !st.isPlanned && Math.abs(u.x - st.x) <= 2.0 && Math.abs(u.z - st.z) <= 2.0 && Math.abs(u.y - (st.y + (st.height || 6.0))) <= 1.2) {
+            return true;
+        }
+    }
+    return false;
+}
+function resolveUnitPush(u, px, pz, dt, activeSiegeTowers, out) {
+    const bSpeed = u.baseSpeed !== undefined ? u.baseSpeed : 1.0;
+    const limit = bSpeed * dt * 1.05;
+    const pMag = Math.hypot(px, pz);
+    if (pMag < 0.0001) {
+        out.dx = px; out.dz = pz; out.rejX = 0; out.rejZ = 0;
+        return;
+    }
+    const pathX = u.x - u._frameStartX;
+    const pathZ = u.z - u._frameStartZ;
+    const pathMag = Math.hypot(pathX, pathZ);
+    let rX = 0, rZ = 0;
+    if (pathMag > 0.0001) {
+        const dirX = pathX / pathMag;
+        const dirZ = pathZ / pathMag;
+        const pushParallel = px * dirX + pz * dirZ;
+        if (pushParallel > 0) {
+            const budget = Math.max(0, limit - pathMag);
+            if (pushParallel > budget) {
+                const excess = pushParallel - budget;
+                const eX = dirX * excess;
+                const eZ = dirZ * excess;
+                rX += eX; rZ += eZ;
+                px -= eX; pz -= eZ;
+            }
+        }
+    }
+    let idleMult = 5.0;
+    const isOnSiegeTower = u.y >= 4.5 && isUnitOnAnySiegeTower(u, activeSiegeTowers);
+    if (isOnSiegeTower) {
+        idleMult = 0.8;
+    } else if (!isEconomyFaction(u.faction) || u.state === "attacking" || u.state === "fightmove") {
+        idleMult = 0.5;
+    } else if (u.type && (u.type.startsWith("siege") || u.type === "king" || (u.type === "soldier" && u.weapon === "RoyalKnight"))) {
+        idleMult = 0.1;
+    } else if (isEconomyFaction(u.faction) && u.type === "peasant" && (u.state === "idle" || u.state === "wander" || u.state === "going_home")) {
+        idleMult = 15.0;
+    }
+    const isAimless = (isEconomyFaction(u.faction) && u.type === "peasant" && (u.state === "idle" || u.state === "wander" || u.state === "going_home"));
+    const maxLat = limit * ((pathMag > 0.0001 && !isAimless) ? 2.5 : idleMult);
+    const curMag = Math.hypot(px, pz);
+    if (curMag > maxLat) {
+        const scale = maxLat / curMag;
+        rX += px * (1 - scale);
+        rZ += pz * (1 - scale);
+        px *= scale;
+        pz *= scale;
+    }
+    out.dx = px; out.dz = pz; out.rejX = rX; out.rejZ = rZ;
+}
+
 function getUnitMass(u) {
     let mass = 1.0;
     const isBotFaction = !isEconomyFaction(u.faction);
@@ -572,11 +693,11 @@ function getUnitMass(u) {
             const state = u.state;
             if (state === "idle" || state === "wander" || state === "going_home") {
                 mass = 0.001;
-            } else if (["returning_payload", "gather_returning", "constructing_fetching", "worker_fetching", "woodcutter_delivering", "miner_delivering", "farmer_walking_to_keep", "loadhouse_peasant_delivering", "loadhouse_peasant_fetching"].includes(state)) {
+            } else if (_MASS_CARRYING_STATES.has(state)) {
                 mass = 5;
-            } else if (["constructing_delivering", "repairing", "woodcutter_walking_to_tree", "miner_returning", "farmer_walking_to_farm", "worker_returning_to_shop", "worker_returning_to_shop_with_materials"].includes(state)) {
+            } else if (_MASS_WORK_STATES.has(state)) {
                 mass = 200;
-            } else if (["training", "siege_training"].includes(state)) {
+            } else if (state === "training" || state === "siege_training") {
                 mass = 400; // Weighed heavily (like soldiers) so normal peasants yield to them
             } else {
                 mass = 20;
@@ -604,6 +725,69 @@ function getUnitMass(u) {
 const __sharedLocalBuildings = new Set();
 const __BASE_OFFSETS_4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const __BASE_OFFSETS_8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, -0.7], [-0.7, 0.7], [0.7, -0.7]];
+
+function _isValidElevatorTarget(targetX, targetY, targetZ, unitY) {
+    if (targetY === undefined || typeof pathGrid === "undefined" || typeof rampGrid === "undefined") return false;
+    const tGX = Math.round(targetX) + MAP_HALF_W;
+    const tGZ = Math.round(targetZ) + MAP_HALF_H;
+    if (tGX < 0 || tGX >= MAP_WIDTH || tGZ < 0 || tGZ >= MAP_HEIGHT) return false;
+    const tIdx = tGZ * MAP_WIDTH + tGX;
+    const tSurfs = pathGrid[tIdx];
+    if (!tSurfs || tSurfs.length === 0) return false;
+    if (rampGrid[tIdx] !== 3 && !tSurfs.isOpenGate) return false;
+    let hasTargetSurf = false;
+    let hasCurrentSurf = false;
+    for (let i = 0; i < tSurfs.length; i++) {
+        if (Math.abs(tSurfs[i] - targetY) <= 0.85) hasTargetSurf = true;
+        if (Math.abs(tSurfs[i] - unitY) <= 1.65) hasCurrentSurf = true;
+    }
+    return hasTargetSurf && hasCurrentSurf;
+}
+
+function _isUnitPathStillValid(unit) {
+    const path = unit.path;
+    if (!path || path.length === 0) return false;
+    const isAssassin = unit.weapon === "Assassin";
+    const ux = Math.round(unit.x) + MAP_HALF_W;
+    const uz = Math.round(unit.z) + MAP_HALF_H;
+    if (ux >= 0 && ux < MAP_WIDTH && uz >= 0 && uz < MAP_HEIGHT) {
+        const uSurfs = pathGrid[uz * MAP_WIDTH + ux];
+        if (uSurfs && (uSurfs.length === 0 || (!isAssassin && uSurfs.isBuilding && !uSurfs.isWall))) {
+            return false;
+        }
+    }
+    for (let k = 0; k < path.length; k++) {
+        const p1 = (k === 0) ? unit : path[k - 1];
+        const p2 = path[k];
+        const gx = Math.round(p2.x) + MAP_HALF_W;
+        const gz = Math.round(p2.z) + MAP_HALF_H;
+        if (gx < 0 || gx >= MAP_WIDTH || gz < 0 || gz >= MAP_HEIGHT) return false;
+        const idx = gz * MAP_WIDTH + gx;
+        const surfs = pathGrid[idx];
+        if (surfs) {
+            if (surfs.length === 0) {
+                if (!(isAssassin && surfs.isTree)) return false;
+            } else if (!isAssassin && surfs.isBuilding && !surfs.isWall) {
+                return false;
+            } else if (!isAssassin) {
+                let hasNearSurf = false;
+                for (let s = 0; s < surfs.length; s++) {
+                    if (Math.abs(surfs[s] - p2.y) <= 1.6) { hasNearSurf = true; break; }
+                }
+                if (!hasNearSurf) return false;
+            }
+        }
+        const segDist = Math.hypot(p2.x - p1.x, p2.z - p1.z);
+        const segDy = Math.abs((p2.y !== undefined ? p2.y : unit.y) - (p1.y !== undefined ? p1.y : unit.y));
+        if (segDist < 0.5 && segDy >= 0.5) {
+            if (!_isValidElevatorTarget(p2.x, p2.y, p2.z, p1.y !== undefined ? p1.y : unit.y)) return false;
+        } else if (segDist > 1.5 && segDy <= 0.8) {
+            if (!hasLineOfSight(p1, p2, unit)) return false;
+        }
+    }
+    return true;
+}
+
 function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
     clearUnitGrid();
     const activeSiegeTowers = [];
@@ -611,14 +795,18 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
         if (unit.isSimHidden || unit.state === "dead") return;
         const cellIdx = getSpatialCell(unit.x, unit.z);
         unitGrid[cellIdx].push(unit);
+        if (unit.faction === "red") unitCellFactionMask[cellIdx] |= 1;
+        else if (unit.faction === "blue") unitCellFactionMask[cellIdx] |= 2;
+        else if (unit.faction && unit.faction !== "neutral") unitCellFactionMask[cellIdx] |= 4;
         if (unit.type === "siege_tower" && !unit.isPlanned) {
             unit._towerFrameStartX = unit.x;
             unit._towerFrameStartZ = unit.z;
             unit._towerFrameStartY = unit.y;
-            unit._towerFrameStartRot = unit.mesh ? unit.mesh.rotation.y : (unit.rotation || 0);
+            unit._towerFrameStartRot = unit.rotationY !== undefined ? unit.rotationY : (unit.mesh ? unit.mesh.rotation.y : (unit.rotation || 0));
             activeSiegeTowers.push(unit);
         }
     });
+    window.__unitGridPopulated = true;
     window.__activeSiegeTowers = activeSiegeTowers;
     // 1. Steering
     activeUnits.forEach(unit => {
@@ -628,6 +816,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
             
             if (!unit.mountBarGroup) {
                 unit.mountBarGroup = new THREE.Group();
+                unit.mountBarGroup.name = "mountBarGroup";
                 const bg = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.2), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }));
                 const fg = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.2), new THREE.MeshBasicMaterial({ color: 0x00ff00, side: THREE.DoubleSide }));
                 fg.position.z = 0.01;
@@ -668,25 +857,10 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
         
         if (unit.pathCooldown && unit.pathCooldown > 0) unit.pathCooldown--;
         if (unit.state === "constructing_fetching" || unit.state === "constructing_delivering") {
-            let isReachable = true;
-            if (unit.workerBuilding) {
-                const b = unit.workerBuilding;
-                const bx = Math.max(0, Math.min(299, Math.round(b.x) + 150));
-                const bz = Math.max(0, Math.min(299, Math.round(b.z) + 150));
-                isReachable = false;
-                for (let ox = -2; ox <= 2 && !isReachable; ox++) {
-                    for (let oz = -2; oz <= 2 && !isReachable; oz++) {
-                        const cx = Math.max(0, Math.min(299, bx + ox));
-                        const cz = Math.max(0, Math.min(299, bz + oz));
-                        const rId = regionGrid[cz * 300 + cx];
-                        if (isRegionReachableForFaction(rId, unit.faction)) isReachable = true;
-                    }
-                }
-            }
             if (!unit.workerBuilding || unit.workerBuilding.state === "dead" || !unit.workerBuilding.isPlanned) {
                 let reassigned = false;
-                if (unit.workerBuilding && (unit.workerBuilding.type === "wall_column" || unit.workerBuilding.type === "gatehouse" || unit.workerBuilding.type === "wall_ramp" || unit.workerBuilding.type === "tower" || unit.workerBuilding.type === "tower_tile")) {
-                    reassigned = findNextChainedWall(unit, false);
+                if ((unit.workerBuilding && (unit.workerBuilding.type === "wall_column" || unit.workerBuilding.type === "gatehouse" || unit.workerBuilding.type === "wall_ramp" || unit.workerBuilding.type === "tower" || unit.workerBuilding.type === "tower_tile")) || unit._v2WallWorker) {
+                    reassigned = findNextChainedWall(unit, !(unit.payloadAmount > 0));
                 }
                 if (!reassigned) {
                     if (unit.payloadAmount > 0 || (unit.state === "constructing_fetching" && unit.payloadAmount > 0)) {
@@ -709,6 +883,21 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
             } else if (unit.targetPosition) {
                 const distToTarget = Math.hypot(unit.x - unit.targetPosition.x, unit.z - unit.targetPosition.z);
                 if (unit.state === "constructing_fetching" && distToTarget <= 6.0) {
+                    if (typeof window.__onPeasantKeepConstructionPickup === "function") {
+                        window.__onPeasantKeepConstructionPickup(unit);
+                    }
+                    if (!unit.workerBuilding || !unit.workerBuilding.isPlanned || unit.workerBuilding.state === "dead") {
+                        unit.state = (unit.wanderTimer && unit.wanderTimer > 0) ? "idle" : "wander";
+                        unit.workerBuilding = null;
+                        unit._v2Ticket = null;
+                        unit._v2Unbound = false;
+                        unit._v2WallWorker = false;
+                        unit._v2ManualTarget = null;
+                        unit.targetPosition = null;
+                        unit.intendedFetchAmount = 0;
+                        unit.path = null;
+                        return;
+                    }
                     const fRes = getFactionResources(unit.faction);
                     let rType = unit.payloadResource || "wood";
                     if (fRes[rType] >= unit.intendedFetchAmount) {
@@ -732,7 +921,16 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                     const b = unit.workerBuilding;
                     let reach = b ? (b.radius || Math.max(b.dimX || 1, b.dimZ || 1) / 2) + 2.0 : 2.5;
                     if (b && (b.type === "wall_column" || b.type === "wall_ramp" || b.type === "gatehouse" || b.type === "tower" || b.type === "tower_tile")) reach += 3.0; // Extra build range
-                    if (distToTarget <= reach) {
+                    const __trueDist = b ? Math.hypot(unit.x - b.x, unit.z - b.z) : distToTarget;
+                    const __readyToDump = (__trueDist <= reach) && (
+                        typeof window.__shouldHoldForUmbrellaGlide !== "function" ||
+                        !window.__shouldHoldForUmbrellaGlide(unit, b, __trueDist, reach)
+                    );
+                    if (__readyToDump) {
+                        if (b && typeof window.__deliverFortificationTicket === "function" && (b.type === "wall_column" || b.type === "wall_ramp" || b.type === "gatehouse" || b.type === "tower")) {
+                            window.__deliverFortificationTicket(unit, b);
+                            return;
+                        }
                         let amountToDeliver = Math.min(unit.payloadAmount, (b.resourcesNeededTotal || 0) - b.resourcesDelivered);
                         b.resourcesDelivered += amountToDeliver;
                         unit.payloadAmount -= amountToDeliver;
@@ -748,6 +946,10 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                     if ((b.resourcesNeededTotal > 0 && b.resourcesDelivered >= b.resourcesNeededTotal) || b.constructionProgress >= 1.0) {
                         completeBuilding(b);
                     } else if (b.resourcesDelivered < b.resourcesNeededTotal) {
+                        if (typeof window.__onPeasantPartialDeliveryExhausted === "function") {
+                            window.__onPeasantPartialDeliveryExhausted(unit, b);
+                            return;
+                        }
                         unit.state = "constructing_fetching";
                         const remainingNeeded = (b.resourcesNeededTotal || 0) - b.resourcesDelivered;
                         unit.intendedFetchAmount = Math.min(20, remainingNeeded);
@@ -760,15 +962,24 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                         return;
                     }
                     } else {
-                        if (true) {
-                            if (unit.pathCooldown <= 0) {
+                        if (unit.path && unit.path.length > 0 && unit._pathGridVer !== window.__pathGridVersion) {
+                            if (_isUnitPathStillValid(unit)) {
+                                unit._pathGridVer = window.__pathGridVersion;
+                            } else {
+                                unit.path = null;
+                            }
+                        }
+                        if (!unit.path || unit.path.length === 0) {
+                            if (!unit.pathCooldown || unit.pathCooldown <= 0) {
                                 const path = findPath(unit, unit.targetPosition, reach - 0.8);
                                 if (path) {
                                     unit.path = path;
+                                    unit._pathGridVer = window.__pathGridVersion;
+                                    unit.pathCooldown = 15;
                                     unit.repathTimer = 0;
                                     unit.pathFailures = 0;
                                 } else {
-                                    unit.pathCooldown = unit.pathBudgetExhausted ? 2 : 60 + Math.floor(GameRNG.sim.next() * 60);
+                                    unit.pathCooldown = unit.pathBudgetExhausted ? 1 : 30 + Math.floor(GameRNG.sim.next() * 30);
                                     unit.pathFailures = (unit.pathFailures || 0) + 1;
                                     if (unit.pathFailures > 10) {
                                         unit.state = "wander";
@@ -778,8 +989,6 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                                         return;
                                     }
                                 }
-                            } else {
-                                unit.pathCooldown--;
                             }
                         }
                     }
@@ -793,14 +1002,16 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                     const fRes = getFactionResources(unit.faction);
                     if (unit.craftedItem && unit.payloadAmount > 0) {
                         const fallbackKeep = window.__gameStateCache ? (unit.faction === "red" ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null;
-                        const targetDrop = unit.targetBuilding || (isEconomyFaction(unit.faction) ? (findNearestMilitaryDropoff(unit.x, unit.z, unit.faction) || fallbackKeep) : null);
+                        const cKey = unit.craftedItem.toLowerCase().replace(/\s+/g, "_");
+                        const isLux = ["premium_food", "brew", "furniture", "gem", "fine_wares"].includes(cKey);
+                        const targetDrop = unit.targetBuilding || (isEconomyFaction(unit.faction) ? ((isLux ? findNearestDropoff(unit.x, unit.z, unit.faction) : findNearestMilitaryDropoff(unit.x, unit.z, unit.faction)) || fallbackKeep) : null);
                         if (targetDrop) {
-                            if (targetDrop.type === "barracks" && targetDrop.inventory) {
+                            if (targetDrop.type === "barracks" && targetDrop.inventory && !isLux) {
                                 targetDrop.inventory[unit.craftedItem] = (targetDrop.inventory[unit.craftedItem] || 0) + unit.payloadAmount;
                             } else if (targetDrop.type === "loadhouse" && targetDrop.storage) {
-                                targetDrop.storage[unit.craftedItem] = (targetDrop.storage[unit.craftedItem] || 0) + unit.payloadAmount;
+                                const sKey = isLux ? cKey : unit.craftedItem;
+                                targetDrop.storage[sKey] = (targetDrop.storage[sKey] || 0) + unit.payloadAmount;
                             } else {
-                                const cKey = unit.craftedItem.toLowerCase();
                                 if (isEconomyFaction(unit.faction) && fRes[cKey] !== undefined) fRes[cKey] += unit.payloadAmount;
                             }
                         }
@@ -809,7 +1020,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                         unit.payloadAmount = 0;
                         unit.payloadResource = null;
                     } else if (unit.payloadAmount > 0) {
-                        let rType = (unit.payloadResource || "wood").toLowerCase();
+                        let rType = (unit.payloadResource || "wood").toLowerCase().replace(/\s+/g, "_");
                         if (isEconomyFaction(unit.faction)) {
                             fRes[rType] = (fRes[rType] || 0) + unit.payloadAmount;
                             spawnFloatingText("+" + unit.payloadAmount + " " + rType.toUpperCase(), unit.x, unit.y + 4.0, unit.z, 0xffffff);
@@ -908,25 +1119,26 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                         unit.targetPosition = new THREE.Vector3(b.x, getTerrainHeight(b.x, b.z), b.z);
                     }
                     let reach = (b.radius || Math.max(b.dimX || 1, b.dimZ || 1) / 2) + 2.0;
-                    if (["wall_column", "wall_ramp", "gatehouse", "tower", "tower_tile"].includes(b.type)) reach += 3.0;
+                    if (_REPAIR_WALL_REACH_TYPES.has(b.type)) reach += 3.0;
 
                     let distToTarget = Math.hypot(unit.x - unit.targetPosition.x, unit.z - unit.targetPosition.z);
                     if (b.childTiles && b.childTiles.length > 0) {
                         let minChildDist = Infinity;
-                        b.childTiles.forEach(tileId => {
-                            const tile = entities.find(e => e.id === tileId);
+                        for (let ci = 0; ci < b.childTiles.length; ci++) {
+                            const tile = getEntityById(b.childTiles[ci]);
                             if (tile) {
                                 const d = Math.hypot(unit.x - tile.x, unit.z - tile.z);
                                 if (d < minChildDist) minChildDist = d;
                             }
-                        });
+                        }
                         distToTarget = Math.min(distToTarget, minChildDist);
                     }
 
                     if (distToTarget <= reach) {
                         unit.path = null;
+                        unit.rotationY = Math.atan2(b.x - unit.x, b.z - unit.z);
                         if (unit.mesh) {
-                            unit.mesh.rotation.y = Math.atan2(b.x - unit.x, b.z - unit.z);
+                            unit.mesh.rotation.y = unit.rotationY;
                         }
                         const keep = (window.__gameStateCache ? (unit.faction === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
                         let keepDist = 0;
@@ -1013,9 +1225,9 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
         }
         if (unit.targetPosition) {
             let pathRadius = 0;
-            if (["constructing_fetching", "returning_payload", "wagon_delivering", "loadhouse_peasant_delivering", "loadhouse_peasant_fetching", "worker_fetching", "worker_delivering_item", "woodcutter_delivering", "miner_delivering", "farmer_walking_to_keep"].includes(unit.state)) {
+            if (_CONSTRUCT_FETCH_RADIUS_STATES.has(unit.state)) {
                 pathRadius = 4.0;
-            } else if (["constructing_delivering", "repairing", "training", "siege_training", "worker_returning_to_shop", "worker_returning_to_shop_with_materials", "woodcutter_walking_to_hut", "miner_returning", "farmer_walking_to_farm", "loadhouse_worker", "loadhouse_fetching_horse", "going_home", "miner", "farmer", "shop_worker", "market_worker"].includes(unit.state)) {
+            } else if (_CONSTRUCT_DELIVER_RADIUS_STATES.has(unit.state)) {
                 const b = unit.workerBuilding || unit.targetBarracks || unit.targetSiegeShop || unit.homeBuilding;
                 pathRadius = b ? (b.radius || Math.max(b.dimX || 1, b.dimZ || 1) / 2) + 1.0 : 2.0;
                 if ((unit.state === "constructing_delivering" || unit.state === "repairing") && b && (b.type === "wall_column" || b.type === "wall_ramp" || b.type === "gatehouse" || b.type === "tower" || b.type === "tower_tile")) {
@@ -1068,9 +1280,9 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                     shouldFindPath = false;
                 }
                 if (isFlowfieldActive && distToFlowKeep > 20.0) {
-                    const fcx = Math.max(0, Math.min(299, Math.round(unit.x) + 150));
-                    const fcz = Math.max(0, Math.min(299, Math.round(unit.z) + 150));
-                    const fcIdx = fcz * 300 + fcx;
+                    const fcx = Math.max(0, Math.min(MAP_MAX_X, Math.round(unit.x) + MAP_HALF_W));
+                    const fcz = Math.max(0, Math.min(MAP_MAX_Z, Math.round(unit.z) + MAP_HALF_H));
+                    const fcIdx = fcz * MAP_WIDTH + fcx;
                     if (redKeepFlowfieldX[fcIdx] !== 0 || redKeepFlowfieldZ[fcIdx] !== 0) {
                         shouldFindPath = false; // Bypass heavy A* completely!
                     }
@@ -1101,9 +1313,9 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                             }
                         }
                         if (!isClose) {
-                            const sx = Math.max(0, Math.min(299, Math.round(unit.x) + 150));
-                            const sz = Math.max(0, Math.min(299, Math.round(unit.z) + 150));
-                            if (regionGrid[sz * 300 + sx] === 65535) {
+                            const sx = Math.max(0, Math.min(MAP_MAX_X, Math.round(unit.x) + MAP_HALF_W));
+                            const sz = Math.max(0, Math.min(MAP_MAX_Z, Math.round(unit.z) + MAP_HALF_H));
+                            if (regionGrid[sz * MAP_WIDTH + sx] === 65535) {
                                 unit.stuckCount = 4;
                                 unit.progressFrames = 999;
                             } else if (!STUCK_RETAIN_STATES.has(unit.state)) {
@@ -1156,9 +1368,9 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
             }
             let localTarget;
             if (isFlowfieldActive && distToFlowKeep > 20.0 && (!unit.path || unit.path.length === 0)) {
-                const fcx = Math.max(0, Math.min(299, Math.round(unit.x) + 150));
-                const fcz = Math.max(0, Math.min(299, Math.round(unit.z) + 150));
-                const fcIdx = fcz * 300 + fcx;
+                const fcx = Math.max(0, Math.min(MAP_MAX_X, Math.round(unit.x) + MAP_HALF_W));
+                const fcz = Math.max(0, Math.min(MAP_MAX_Z, Math.round(unit.z) + MAP_HALF_H));
+                const fcIdx = fcz * MAP_WIDTH + fcx;
                 const fx = redKeepFlowfieldX[fcIdx];
                 const fz = redKeepFlowfieldZ[fcIdx];
                 if (fx !== 0 || fz !== 0) {
@@ -1213,8 +1425,8 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
             const curFloorData = getFloorHeight(unit, unit.x, unit.z);
 
             let dist2D = Math.hypot(localTarget.x - unit.x, localTarget.z - unit.z);
-            let dropWaypoint = dist2D < shiftDist;
-            if (!isTowerWallJump && localTarget.y !== undefined && Math.abs(localTarget.y - unit.y) > 0.8 && dist2D < 0.6) {
+            let dropWaypoint = dist2D <= shiftDist;
+            if (!isTowerWallJump && localTarget.y !== undefined && Math.abs(localTarget.y - unit.y) > 0.8 && dist2D < 0.5) {
                 dropWaypoint = true;
             }
             if (isTowerWallJump && localTarget.y < unit.y && dist2D > 0.1) {
@@ -1223,22 +1435,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
 
             if (dropWaypoint) {
                 if (localTarget.y !== undefined && Math.abs(localTarget.y - unit.y) > 0.8) {
-                    let isElevator = false;
-                    if (typeof rampGrid !== "undefined") {
-                        const unitGX = Math.round(unit.x) + 150;
-                        const unitGZ = Math.round(unit.z) + 150;
-                        for (let ox = -1; ox <= 1; ox++) {
-                            for (let oz = -1; oz <= 1; oz++) {
-                                const checkX = unitGX + ox;
-                                const checkZ = unitGZ + oz;
-                                if (checkX >= 0 && checkX < 300 && checkZ >= 0 && checkZ < 300) {
-                                    if (rampGrid[checkZ * 300 + checkX] === 3 || (pathGrid[checkZ * 300 + checkX] && pathGrid[checkZ * 300 + checkX].isOpenGate)) {
-                                        isElevator = true;
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    const isElevator = _isValidElevatorTarget(localTarget.x, localTarget.y, localTarget.z, unit.y);
                     if (isElevator && !isTowerWallJump && unit.weapon !== "Assassin" && unit.path && unit.path.length > 0) {
                         unit.y = localTarget.y; // Execute vertical teleport (gatehouse elevator)
                         unit.mesh.position.set(unit.x, unit.y, unit.z);
@@ -1285,7 +1482,16 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
             const dz = localTarget.z - unit.z;
             const dist = Math.hypot(dx, dz);
             const finalDist = Math.hypot(unit.targetPosition.x - unit.x, unit.targetPosition.z - unit.z);
-            if ((unit.state === "moving" || unit.state === "fightmove") && finalDist <= 3.0) {
+            let isYArrived = true;
+            if (unit.targetPosition && unit.targetPosition.y !== undefined && unit.y !== undefined) {
+                isYArrived = Math.abs(unit.targetPosition.y - unit.y) < 1.5;
+                if (unit.state === "attack_ground") isYArrived = true;
+                if (unit.state === "attacking" && unit.weapon) {
+                    const w = WEAPONS[unit.weapon];
+                    if (w && w.range > 2.0) isYArrived = true;
+                }
+            }
+            if ((unit.state === "moving" || unit.state === "fightmove") && finalDist <= 3.0 && isYArrived) {
                 unit.timeNearTarget = (unit.timeNearTarget || 0) + deltaTime;
             } else {
                 unit.timeNearTarget = 0;
@@ -1308,20 +1514,11 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
             if (pathRadius > 0 && unit.state !== "attacking" && unit.state !== "attack_ground") {
                 arrivalRadius = Math.max(arrivalRadius, pathRadius - 0.5);
             }
-            let isYArrived = true;
-            if (unit.targetPosition && unit.targetPosition.y !== undefined && unit.y !== undefined) {
-                isYArrived = Math.abs(unit.targetPosition.y - unit.y) < 1.5;
-                if (unit.state === "attack_ground") isYArrived = true;
-                if (unit.state === "attacking" && unit.weapon) {
-                    const w = WEAPONS[unit.weapon];
-                    if (w && w.range > 2.0) isYArrived = true;
-                }
-            }
             if (finalDist < arrivalRadius && isYArrived && unit.timeNearTarget < 3.0) {
                 if (unit.path) {
                     unit.path = null;
                 }
-                if (!["attack_ground", "attacking", "constructing_fetching", "constructing_delivering", "repairing", "fetching", "returning_payload", "mining", "farming", "worker_fetching", "worker_returning_to_shop_with_materials", "worker_delivering_item", "worker_returning_to_shop", "shop_worker", "loadhouse_peasant_fetching", "loadhouse_peasant_delivering", "woodcutter_walking_to_tree", "woodcutter_walking_to_hut", "woodcutter_delivering", "miner_delivering", "miner_returning", "miner", "farmer", "farmer_walking_to_keep", "farmer_walking_to_farm", "market_worker", "loadhouse_worker", "loadhouse_fetching_horse", "going_home", "training", "siege_training", "wagon_delivering"].includes(unit.state)) {
+                if (!STUCK_RETAIN_STATES.has(unit.state)) {
                     unit.targetPosition = null;
                 }
                 if (unit.state === "moving") {
@@ -1358,9 +1555,9 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                     unit.stuckTimer = 0;
                     unit.repathTimer = 0;
                 }
-                const cx = Math.max(0, Math.min(299, Math.floor(unit.x) + 150));
-                const cz = Math.max(0, Math.min(299, Math.floor(unit.z) + 150));
-                const isTrappedTile = (pathGrid[cz * 300 + cx] && pathGrid[cz * 300 + cx].length === 0);
+                const cx = Math.max(0, Math.min(MAP_MAX_X, Math.floor(unit.x) + MAP_HALF_W));
+                const cz = Math.max(0, Math.min(MAP_MAX_Z, Math.floor(unit.z) + MAP_HALF_H));
+                const isTrappedTile = (pathGrid[cz * MAP_WIDTH + cx] && pathGrid[cz * MAP_WIDTH + cx].length === 0);
                 if (isTrappedTile || unit.stuckTimer > 5.0) {
                     unit.isPhasing = true;
                     if (unit.stuckTimer > 7.0) {
@@ -1409,22 +1606,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                 const maxJumpUp = (isAssassin || isTowerWallJumpMove) ? 999.0 : 1.2;
                 let approachingElevator = false;
                 if (!isAssassin && !isTowerWallJumpMove && localTarget && localTarget.y !== undefined && Math.abs(localTarget.y - unit.y) >= 0.5) {
-                    const cIdx = getSpatialCell(localTarget.x, localTarget.z);
-                    const lBuilds = buildingGrid[cIdx];
-                    if (lBuilds) {
-                        approachingElevator = lBuilds.some(e => {
-                            if ((e.type === "gatehouse" || e.type === "keep" || e.type === "wall_column" || e.type === "tower") && e.isOpen !== false) {
-                                if (e.type === "keep") {
-                                    return Math.abs((e.x + (e.doorDx||0)) - localTarget.x) <= 0.8 && Math.abs(e.z - localTarget.z) <= 0.8;
-                                } else {
-                                    const hw = (e.dimX !== undefined ? e.dimX : (e.radius ? e.radius * 2 : 1)) / 2;
-                                    const hd = (e.dimZ !== undefined ? e.dimZ : (e.radius ? e.radius * 2 : 1)) / 2;
-                                    return (Math.abs(e.x - localTarget.x) <= hw + 0.5 && Math.abs(e.z - localTarget.z) <= hd + 0.5);
-                                }
-                            }
-                            return false;
-                        });
-                    }
+                    approachingElevator = _isValidElevatorTarget(localTarget.x, localTarget.y, localTarget.z, unit.y);
                 }
                 unit.isClimbing = false;
                 // Sliding collision against steep slopes (max 45 deg)
@@ -1436,8 +1618,8 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                     const actualRatio = Math.min((moveDist * speedMod) / dist, 1);
                     const pX = unit.x + dx * actualRatio;
                     const pZ = unit.z + dz * actualRatio;
-                    const pY = getFloorHeight(unit, pX, pZ).y;
-                    if (approachingElevator) {
+                    const pY = (pX === nextX && pZ === nextZ) ? nextY : getFloorHeight(unit, pX, pZ).y;
+                    if (approachingElevator && (!cFloorData.onWall || pY >= unit.y - maxJumpDown)) {
                         unit.x = pX;
                         unit.z = pZ;
                     } else if (pY >= unit.y - maxJumpDown && pY <= unit.y + maxJumpUp) {
@@ -1471,20 +1653,20 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                 } else {
                     // Try sliding along X or Z if blocked by slope (e.g. hitting a wall)
                     const nextXOnly = unit.x + dx * ratio;
-                    const dyX = getFloorHeight(unit, nextXOnly, unit.z).y - unit.y;
+                    const pX2Y = getFloorHeight(unit, nextXOnly, unit.z).y;
+                    const dyX = pX2Y - unit.y;
                     const slopeX = dx !== 0 ? Math.atan2(dyX, Math.abs(dx * ratio)) * (180/Math.PI) : 90;
                     const nextZOnly = unit.z + dz * ratio;
-                    const dyZ = getFloorHeight(unit, unit.x, nextZOnly).y - unit.y;
+                    const pZ2Y = getFloorHeight(unit, unit.x, nextZOnly).y;
+                    const dyZ = pZ2Y - unit.y;
                     const slopeZ = dz !== 0 ? Math.atan2(dyZ, Math.abs(dz * ratio)) * (180/Math.PI) : 90;
                     if (slopeX <= 45 || dyX <= maxJumpUp) {
-                        const pX2Y = getFloorHeight(unit, nextXOnly, unit.z).y;
                         if (pX2Y >= unit.y - maxJumpDown && pX2Y <= unit.y + maxJumpUp) {
                             unit.x = nextXOnly;
                             if (pX2Y >= unit.y - maxJumpUp) { if (!(isAssassin && pX2Y - unit.y > 1.2)) unit.y = pX2Y; }
                             unit.mesh.position.set(unit.x, unit.y, unit.z);
                         }
                     } else if (slopeZ <= 45 || dyZ <= maxJumpUp) {
-                        const pZ2Y = getFloorHeight(unit, unit.x, nextZOnly).y;
                         if (pZ2Y >= unit.y - maxJumpDown && pZ2Y <= unit.y + maxJumpUp) {
                             unit.z = nextZOnly;
                             if (pZ2Y >= unit.y - maxJumpUp) { if (!(isAssassin && pZ2Y - unit.y > 1.2)) unit.y = pZ2Y; }
@@ -1510,14 +1692,15 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                 }
                 if (dist > 0.05) {
                     const targetAngle = Math.atan2(dx, dz);
+                    unit.rotationY = targetAngle;
                     if (unit.mesh) unit.mesh.rotation.y = targetAngle;
                 }
                 if (unit.type === "siege_tower" && unit.preMoveX !== undefined && unit.preMoveZ !== undefined) {
                     const mDx = unit.x - unit.preMoveX;
                     const mDz = unit.z - unit.preMoveZ;
                     const mDy = unit.y - (unit._towerFrameStartY !== undefined ? unit._towerFrameStartY : unit.y);
-                    const prevRot = unit._towerFrameStartRot !== undefined ? unit._towerFrameStartRot : (unit.mesh ? unit.mesh.rotation.y : 0);
-                    const curRot = unit.mesh ? unit.mesh.rotation.y : 0;
+                    const prevRot = unit._towerFrameStartRot !== undefined ? unit._towerFrameStartRot : (unit.rotationY !== undefined ? unit.rotationY : (unit.mesh ? unit.mesh.rotation.y : 0));
+                    const curRot = unit.rotationY !== undefined ? unit.rotationY : (unit.mesh ? unit.mesh.rotation.y : 0);
                     const deltaRot = curRot - prevRot;
                     if (Math.abs(mDx) > 0.0001 || Math.abs(mDz) > 0.0001 || Math.abs(mDy) > 0.0001 || Math.abs(deltaRot) > 0.0001) {
                         const prevSTX = unit.preMoveX;
@@ -1539,9 +1722,10 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                                     u.x = unit.x + newRelX;
                                     u.z = unit.z + newRelZ;
                                     u.y = unit.y + (unit.height || 6.0);
+                                    u.rotationY = (u.rotationY !== undefined ? u.rotationY : (u.mesh ? u.mesh.rotation.y : 0)) + deltaRot;
                                     if (u.mesh) {
                                         u.mesh.position.set(u.x, u.y, u.z);
-                                        u.mesh.rotation.y += deltaRot;
+                                        u.mesh.rotation.y = u.rotationY;
                                     }
                                     if (u.path && u.path.length > 0) {
                                         for (let p = 0; p < u.path.length; p++) {
@@ -1558,8 +1742,8 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                         });
                     }
                 }
-            } else {
-                if (!["attack_ground", "attacking", "constructing_fetching", "constructing_delivering", "repairing", "fetching", "returning_payload", "mining", "farming", "worker_fetching", "worker_returning_to_shop_with_materials", "worker_delivering_item", "worker_returning_to_shop", "shop_worker", "loadhouse_peasant_fetching", "loadhouse_peasant_delivering", "woodcutter_walking_to_tree", "woodcutter_walking_to_hut", "woodcutter_delivering", "miner_delivering", "miner_returning", "miner", "farmer", "farmer_walking_to_keep", "farmer_walking_to_farm", "market_worker", "loadhouse_worker", "loadhouse_fetching_horse", "going_home", "training", "siege_training", "wagon_delivering"].includes(unit.state)) {
+            } else if (unit.timeNearTarget >= 3.0 || !unit.path || unit.path.length === 0) {
+                if (!STUCK_RETAIN_STATES.has(unit.state)) {
                     unit.targetPosition = null;
                 }
                 if (unit.state === "moving") {
@@ -1609,8 +1793,9 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                 unit.reloadTimer = Math.min((unit.reloadTimer || 0) + deltaTime, maxRel);
             }
         }
+        const animRefs = (unit.mesh && unit.mesh.userData) ? unit.mesh.userData._animRefs : null;
         if (unit.weapon === "Ram" && unit.mesh) {
-            const ramBeam = unit.mesh.children.find(c => c.name === "ramBeam");
+            const ramBeam = animRefs ? animRefs.ramBeam : unit.mesh.children.find(c => c.name === "ramBeam");
             if (ramBeam) {
                 const wStats = WEAPONS["Ram"];
                 const hasTarget = unit.targetEntity || unit.inCombatRange || unit.state === "attacking";
@@ -1627,7 +1812,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
             }
         }
         if ((unit.weapon === "Catapult" || unit.weapon === "Trebuchet" || unit.weapon === "Mangonel") && unit.mesh) {
-            const armGroup = unit.mesh.children.find(c => c.name === "catapultArmGroup");
+            const armGroup = animRefs ? animRefs.catapultArmGroup : unit.mesh.children.find(c => c.name === "catapultArmGroup");
             if (armGroup) {
                 const wStats = WEAPONS[unit.weapon];
                 const fireAnimTime = 0.5;
@@ -1645,7 +1830,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
         }
         if (unit.mesh && (unit.type === "peasant" || unit.weapon === "Sword" || unit.weapon === "Mace" || unit.weapon === "Axe" || unit.weapon === "Doppelsoldner")) {
             const wStats = WEAPONS[unit.weapon] || { cd: 1.0 };
-            const pivotObj = unit.mesh.children.find(c => c.name === "weaponGroup");
+            const pivotObj = animRefs ? animRefs.weaponGroup : unit.mesh.children.find(c => c.name === "weaponGroup");
             if (pivotObj) {
                 const defaultRot = (unit.type === "peasant") ? (Math.PI / 6) : 0;
                 let isWorkingAnim = false;
@@ -1670,7 +1855,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
             }
         }
         if (unit.mesh && unit.weapon === "Slinger") {
-            const pivotObj = unit.mesh.children.find(c => c.name === "weaponGroup");
+            const pivotObj = animRefs ? animRefs.weaponGroup : unit.mesh.children.find(c => c.name === "weaponGroup");
             if (pivotObj) {
                 if (unit.state === "attacking" || unit.state === "attack_ground" || unit.targetEntity) {
                     if (unit.timeStationary > 0 && unit.timeStationary < 2.0) {
@@ -1698,17 +1883,18 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
             }
         }
         if (unit.mesh && (unit.weapon === "Short Bow" || unit.weapon === "Longbow")) {
-            const pivotObj = unit.mesh.children.find(c => c.name === "weaponGroup");
+            const pivotObj = animRefs ? animRefs.weaponGroup : unit.mesh.children.find(c => c.name === "weaponGroup");
             if (pivotObj) {
-                // Find loaded arrow and string
-                let arrowGroup = null;
-                let bowString = null;
-                pivotObj.children.forEach(c => {
-                    if (c.children) {
-                        arrowGroup = c.children.find(subC => subC.name === "loadedArrow") || arrowGroup;
-                        bowString = c.children.find(subC => subC.name === "bowString") || bowString;
-                    }
-                });
+                let arrowGroup = animRefs ? animRefs.loadedArrow : null;
+                let bowString = animRefs ? animRefs.bowString : null;
+                if (!animRefs) {
+                    pivotObj.children.forEach(c => {
+                        if (c.children) {
+                            arrowGroup = c.children.find(subC => subC.name === "loadedArrow") || arrowGroup;
+                            bowString = c.children.find(subC => subC.name === "bowString") || bowString;
+                        }
+                    });
+                }
                 if (unit.state === "attacking" || unit.state === "attack_ground" || unit.targetEntity) {
                     const wStats = WEAPONS[unit.weapon];
                     if (unit.timeStationary > 0 && unit.timeStationary < wStats.prepTime) {
@@ -1742,22 +1928,20 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
             }
         }
         if (unit.mesh && unit.weapon === "Crossbow") {
-            const pivotObj = unit.mesh.children.find(c => c.name === "weaponGroup");
+            const pivotObj = animRefs ? animRefs.weaponGroup : unit.mesh.children.find(c => c.name === "weaponGroup");
             if (pivotObj) {
-                // Find loadedBolt
-                let boltGroup = null;
-                pivotObj.children.forEach(c => {
-                    if (c.children) {
-                        boltGroup = c.children.find(subC => subC.name === "loadedBolt") || boltGroup;
-                    }
-                });
+                let boltGroup = animRefs ? animRefs.loadedBolt : null;
+                if (!animRefs) {
+                    pivotObj.children.forEach(c => {
+                        if (c.children) {
+                            boltGroup = c.children.find(subC => subC.name === "loadedBolt") || boltGroup;
+                        }
+                    });
+                }
                 const wStats = WEAPONS[unit.weapon];
                 if (unit.reloadTimer < wStats.reloadTime) {
                     // Reloading
                     if (boltGroup) boltGroup.visible = false;
-                    // Pivot gradually back to pointing forward
-                    // 90 degrees down = Math.PI / 2
-                    // pointing forward = 0
                     const reloadPct = unit.reloadTimer / wStats.reloadTime;
                     pivotObj.rotation.x = (Math.PI / 2) * (1.0 - reloadPct);
                 } else if (unit.cooldownTimer > wStats.cd - 0.2) {
@@ -1773,7 +1957,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
         }
 
         if (unit.mesh && unit.type === "siege_ballista") {
-            const bowObj = unit.mesh.children.find(c => c.name === "ballistaBow");
+            const bowObj = animRefs ? animRefs.ballistaBow : unit.mesh.children.find(c => c.name === "ballistaBow");
             if (bowObj) {
                 const wStats = WEAPONS[unit.weapon];
                 if (unit.reloadTimer < wStats.reloadTime) {
@@ -1828,11 +2012,11 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
             const st = window.__activeSiegeTowers[t];
             if (st.state === "dead" || st.isPlanned) continue;
             const roofY = st.y + (st.height || 6.0);
-            const rot = st.mesh ? st.mesh.rotation.y : (st.rotation || 0);
+            const rot = st.rotationY !== undefined ? st.rotationY : (st.mesh ? st.mesh.rotation.y : (st.rotation || 0));
             const cosR = Math.cos(-rot);
             const sinR = Math.sin(-rot);
-            const stCellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((st.x + 150) / SPATIAL_CELL_SIZE)));
-            const stCellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((st.z + 150) / SPATIAL_CELL_SIZE)));
+            const stCellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((st.x + MAP_HALF_W) / SPATIAL_CELL_SIZE)));
+            const stCellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((st.z + MAP_HALF_H) / SPATIAL_CELL_SIZE)));
 
             for (let oz = -1; oz <= 1; oz++) {
                 const cz = stCellZ + oz;
@@ -1891,8 +2075,8 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
     for (let i = 0; i < activeUnits.length; i++) {
         const uA = activeUnits[i];
         if (uA.isSimHidden || uA.state === "dead") continue;
-        const cellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((uA.x + 150) / SPATIAL_CELL_SIZE)));
-        const cellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((uA.z + 150) / SPATIAL_CELL_SIZE)));
+        const cellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((uA.x + MAP_HALF_W) / SPATIAL_CELL_SIZE)));
+        const cellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((uA.z + MAP_HALF_H) / SPATIAL_CELL_SIZE)));
         for (let oz = -1; oz <= 1; oz++) {
             const cz = cellZ + oz;
             if (cz < 0 || cz >= SPATIAL_HEIGHT) continue;
@@ -2019,65 +2203,12 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                         let dzA = -pushZ * ratioA + slideZ * ratioA + keepRightZ_A;
                         let dxB = pushX * ratioB - slideX * ratioB + keepRightX_B;
                         let dzB = pushZ * ratioB - slideZ * ratioB + keepRightZ_B;
-                        // Conservation of Displacement (Directional)
-                        function resolvePush(u, px, pz, dt) {
-                            const bSpeed = u.baseSpeed !== undefined ? u.baseSpeed : 1.0;
-                            const limit = bSpeed * dt * 1.05;
-                            const pMag = Math.hypot(px, pz);
-                            if (pMag < 0.0001) return { dx: px, dz: pz, rejX: 0, rejZ: 0 };
-                            const pathX = u.x - u._frameStartX;
-                            const pathZ = u.z - u._frameStartZ;
-                            const pathMag = Math.hypot(pathX, pathZ);
-                            let rX = 0, rZ = 0;
-                            if (pathMag > 0.0001) {
-                                const dirX = pathX / pathMag;
-                                const dirZ = pathZ / pathMag;
-                                const pushParallel = px * dirX + pz * dirZ;
-                                if (pushParallel > 0) {
-                                    const budget = Math.max(0, limit - pathMag);
-                                    if (pushParallel > budget) {
-                                        const excess = pushParallel - budget;
-                                        const eX = dirX * excess;
-                                        const eZ = dirZ * excess;
-                                        rX += eX; rZ += eZ;
-                                        px -= eX; pz -= eZ;
-                                    }
-                                }
-                            }
-                            // Idle units (pathMag is 0) should be easily shoved out of the way (5.0x),
-                            // UNLESS they are heavy objects like siege equipment or the King.
-                            let idleMult = 5.0;
-                            const isOnSiegeTower = (u.y >= 4.5 && window.__activeSiegeTowers && window.__activeSiegeTowers.length > 0 && window.__activeSiegeTowers.some(st => 
-                                st.state !== "dead" && !st.isPlanned && Math.abs(u.x - st.x) <= 2.0 && Math.abs(u.z - st.z) <= 2.0 && Math.abs(u.y - (st.y + (st.height || 6.0))) <= 1.2
-                            ));
-                            if (isOnSiegeTower) {
-                                idleMult = 0.8; // Disciplined footing on elevated siege tower deck
-                            } else if (!isEconomyFaction(u.faction) || u.state === "attacking" || u.state === "fightmove") {
-                                idleMult = 0.5; // Combatants actively fighting or AI garrison units firmly hold their ground
-                            } else if (u.type && (u.type.startsWith("siege") || u.type === "king" || (u.type === "soldier" && u.weapon === "RoyalKnight"))) {
-                                idleMult = 0.1; // Heavy units barely budge when truly idle
-                            } else if (isEconomyFaction(u.faction) && u.type === "peasant" && (u.state === "idle" || u.state === "wander" || u.state === "going_home")) {
-                                idleMult = 15.0; // Aimless peasants are practically fluid, shoved instantly
-                            }
-                            // Moving units can be pushed sideways at 2.5x to allow smooth sliding/passing.
-                            const isAimless = (isEconomyFaction(u.faction) && u.type === "peasant" && (u.state === "idle" || u.state === "wander" || u.state === "going_home"));
-                            const maxLat = limit * ((pathMag > 0.0001 && !isAimless) ? 2.5 : idleMult);
-                            const curMag = Math.hypot(px, pz);
-                            if (curMag > maxLat) {
-                                const scale = maxLat / curMag;
-                                rX += px * (1 - scale);
-                                rZ += pz * (1 - scale);
-                                px *= scale;
-                                pz *= scale;
-                            }
-                            return { dx: px, dz: pz, rejX: rX, rejZ: rZ };
-                        }
-                        let resB = resolvePush(uB, dxB, dzB, deltaTime);
-                        dxB = resB.dx; dzB = resB.dz;
-                        dxA -= resB.rejX; dzA -= resB.rejZ;
-                        let resA = resolvePush(uA, dxA, dzA, deltaTime);
-                        dxA = resA.dx; dzA = resA.dz;
-                        dxB -= resA.rejX; dzB -= resA.rejZ;
+                        resolveUnitPush(uB, dxB, dzB, deltaTime, window.__activeSiegeTowers, _pushResultScratch);
+                        dxB = _pushResultScratch.dx; dzB = _pushResultScratch.dz;
+                        dxA -= _pushResultScratch.rejX; dzA -= _pushResultScratch.rejZ;
+                        resolveUnitPush(uA, dxA, dzA, deltaTime, window.__activeSiegeTowers, _pushResultScratch);
+                        dxA = _pushResultScratch.dx; dzA = _pushResultScratch.dz;
+                        dxB -= _pushResultScratch.rejX; dzB -= _pushResultScratch.rejZ;
                         let pAX = uA.x + dxA;
                         let pAZ = uA.z + dzA;
                         let pBX = uB.x + dxB;
@@ -2088,8 +2219,8 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                         const cTerrainB = getTerrainHeight(uB.x, uB.z);
                         const isElevatedA = uA.y > cTerrainA + 1.0;
                         const isElevatedB = uB.y > cTerrainB + 1.0;
-                        const isOnSiegeA = isElevatedA && window.__activeSiegeTowers && window.__activeSiegeTowers.some(st => st.state !== "dead" && !st.isPlanned && Math.abs(uA.x - st.x) <= 2.0 && Math.abs(uA.z - st.z) <= 2.0 && Math.abs(uA.y - (st.y + (st.height || 6.0))) <= 1.2);
-                        const isOnSiegeB = isElevatedB && window.__activeSiegeTowers && window.__activeSiegeTowers.some(st => st.state !== "dead" && !st.isPlanned && Math.abs(uB.x - st.x) <= 2.0 && Math.abs(uB.z - st.z) <= 2.0 && Math.abs(uB.y - (st.y + (st.height || 6.0))) <= 1.2);
+                        const isOnSiegeA = isElevatedA && isUnitOnAnySiegeTower(uA, window.__activeSiegeTowers);
+                        const isOnSiegeB = isElevatedB && isUnitOnAnySiegeTower(uB, window.__activeSiegeTowers);
 
                         let maxJumpDownA = 1.2;
                         if (isElevatedA) {
@@ -2171,8 +2302,8 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
         let netPushX = 0, netPushZ = 0;
         let pushCount = 0;
         let inOpenGate = false;
-        const uCellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((unit.x + 150) / SPATIAL_CELL_SIZE)));
-        const uCellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((unit.z + 150) / SPATIAL_CELL_SIZE)));
+        const uCellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((unit.x + MAP_HALF_W) / SPATIAL_CELL_SIZE)));
+        const uCellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((unit.z + MAP_HALF_H) / SPATIAL_CELL_SIZE)));
         __sharedLocalBuildings.clear();
         const localBuildings = __sharedLocalBuildings;
         for(let dx=-1; dx<=1; dx++) {
@@ -2421,17 +2552,18 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                 if (b.type === "tower_tile" && unit.y <= tempRoof - 0.8) {
                     if (unit.y > getTerrainHeight(unit.x, unit.z) + 0.5) return;
                     else if (typeof pathGrid !== "undefined") {
-                        const unitGX = Math.round(unit.x) + 150;
-                        const unitGZ = Math.round(unit.z) + 150;
-                        if (unitGX >= 0 && unitGX < 300 && unitGZ >= 0 && unitGZ < 300) {
-                            const unitSurfs = pathGrid[unitGZ * 300 + unitGX];
+                        const unitGX = Math.round(unit.x) + MAP_HALF_W;
+                        const unitGZ = Math.round(unit.z) + MAP_HALF_H;
+                        if (unitGX >= 0 && unitGX < MAP_WIDTH && unitGZ >= 0 && unitGZ < MAP_HEIGHT) {
+                            const unitSurfs = pathGrid[unitGZ * MAP_WIDTH + unitGX];
                             if (unitSurfs && unitSurfs.isWall) return;
                         }
                     }
                 }
                 if (b.type === "keep" && unit.y < b.y + 0.5) {
                     const angleToUnit = Math.atan2(unit.z - b.z, unit.x - b.x);
-                    const doorAngle = b.mesh ? -b.mesh.rotation.y : 0;
+                    const bRotY = b.rotationY !== undefined ? b.rotationY : (b.mesh ? b.mesh.rotation.y : 0);
+                    const doorAngle = -bRotY;
                     let angleDiff = Math.abs(angleToUnit - doorAngle);
                     if (angleDiff > Math.PI) angleDiff = 2 * Math.PI - angleDiff;
                     if (angleDiff < Math.PI / 4) return; // Allow walking into the door!
@@ -2445,10 +2577,10 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                 }
                 let maxStep = b.isRamp ? 1.6 : 0.8;
                 if ((b.type === "tower_tile" || b.type === "gatehouse") && typeof pathGrid !== "undefined") {
-                    const unitGX = Math.round(unit.x) + 150;
-                    const unitGZ = Math.round(unit.z) + 150;
-                    if (unitGX >= 0 && unitGX < 300 && unitGZ >= 0 && unitGZ < 300) {
-                        const unitSurfs = pathGrid[unitGZ * 300 + unitGX];
+                    const unitGX = Math.round(unit.x) + MAP_HALF_W;
+                    const unitGZ = Math.round(unit.z) + MAP_HALF_H;
+                    if (unitGX >= 0 && unitGX < MAP_WIDTH && unitGZ >= 0 && unitGZ < MAP_HEIGHT) {
+                        const unitSurfs = pathGrid[unitGZ * MAP_WIDTH + unitGX];
                         if (unitSurfs && unitSurfs.isWall) maxStep = 999.0;
                     }
                 }
@@ -2466,17 +2598,17 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                         let bestPt = null;
                         for (let ox = -3; ox <= 3; ox++) {
                             for (let oz = -3; oz <= 3; oz++) {
-                                const gx = Math.floor(unit.x + ox + 150);
-                                const gz = Math.floor(unit.z + oz + 150);
-                                if (gx >= 0 && gx < 300 && gz >= 0 && gz < 300) {
-                                    const idx = gz * 300 + gx;
+                                const gx = Math.floor(unit.x + ox + MAP_HALF_W);
+                                const gz = Math.floor(unit.z + oz + MAP_HALF_H);
+                                if (gx >= 0 && gx < MAP_WIDTH && gz >= 0 && gz < MAP_HEIGHT) {
+                                    const idx = gz * MAP_WIDTH + gx;
                                     if (regionGrid[idx] !== 65535 && (!pathGrid[idx] || !(pathGrid[idx].isBuilding && !pathGrid[idx].isWall))) {
-                                        const px = gx - 150 + 0.5;
-                                        const pz = gz - 150 + 0.5;
+                                        const px = gx - MAP_HALF_W + 0.5;
+                                        const pz = gz - MAP_HALF_H + 0.5;
                                         // Ensure this tile is ACTUALLY safe from buildings (prevents teleporting back into off-grid gaps)
                                         let isSafe = true;
-                                        const cBx = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((px + 150) / SPATIAL_CELL_SIZE)));
-                                        const cBz = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((pz + 150) / SPATIAL_CELL_SIZE)));
+                                        const cBx = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((px + MAP_HALF_W) / SPATIAL_CELL_SIZE)));
+                                        const cBz = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((pz + MAP_HALF_H) / SPATIAL_CELL_SIZE)));
                                         const safeBuildings = buildingGrid[cBz * SPATIAL_WIDTH + cBx];
                                         if (safeBuildings) {
                                             for (let i = 0; i < safeBuildings.length; i++) {

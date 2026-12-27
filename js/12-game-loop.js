@@ -95,6 +95,10 @@ function stepSimulation(deltaTime) {
                     activeShields.push(e);
                 }
                 if (e.baseSpeed > 0) {
+                    e.prevX = e.x;
+                    e.prevY = e.y;
+                    e.prevZ = e.z;
+                    e.prevRotY = e.rotationY !== undefined ? e.rotationY : 0;
                     e._frameStartX = e.x;
                     e._frameStartZ = e.z;
                     e._frameStartY = e.y;
@@ -110,38 +114,86 @@ function stepSimulation(deltaTime) {
         });
 
         if (!window.__gameStateCache) window.__gameStateCache = {
+            _tick: -1,
             redKeep: null, blueKeep: null,
             redHouses: [], blueHouses: [],
             redBarracks: [], blueBarracks: [],
-            stables: [], plannedBuildings: [], trees: []
+            stables: [], plannedBuildings: [], trees: [],
+            econBuildings: [],
+            loadhouses: [],
+            healthbarBuildings: [],
+            dropoffs: { red: [], blue: [] },
+            militaryDropoffs: { red: [], blue: [] },
+            allBarracks: { red: [], blue: [] },
+            markedForRepair: { red: [], blue: [] }
         };
         const gsc = window.__gameStateCache;
+        gsc._tick = simTick;
         gsc.redKeep = null; gsc.blueKeep = null;
         gsc.redHouses.length = 0; gsc.blueHouses.length = 0;
         gsc.redBarracks.length = 0; gsc.blueBarracks.length = 0;
         gsc.stables.length = 0; gsc.plannedBuildings.length = 0; gsc.trees.length = 0;
+        gsc.econBuildings.length = 0;
+        gsc.loadhouses.length = 0;
+        gsc.healthbarBuildings.length = 0;
+        gsc.dropoffs.red.length = 0; gsc.dropoffs.blue.length = 0;
+        gsc.militaryDropoffs.red.length = 0; gsc.militaryDropoffs.blue.length = 0;
+        gsc.allBarracks.red.length = 0; gsc.allBarracks.blue.length = 0;
+        gsc.markedForRepair.red.length = 0; gsc.markedForRepair.blue.length = 0;
+
+        if (!window.registerEntityInGameStateCache) {
+            window.registerEntityInGameStateCache = function(e) {
+                const c = window.__gameStateCache;
+                if (!c || !e || e.state === "dead" || e.state === "siege_pilot" || e.baseSpeed > 0) return;
+                const t = e.type;
+                const fac = e.faction;
+                if (t === "tree") {
+                    c.trees.push(e);
+                    return;
+                }
+                if (t !== "gold" && t !== "iron" && t !== "stone") {
+                    if (e.isPlanned || (t !== "wall_column" && t !== "wall_ramp" && t !== "gatehouse" && t !== "house" && t !== "keep")) {
+                        c.econBuildings.push(e);
+                    }
+                    if (t !== "tower_tile" && t !== "wall_column" && t !== "wall_ramp" && t !== "gatehouse" && t !== "tower") {
+                        c.healthbarBuildings.push(e);
+                    }
+                }
+                if (t === "barracks" && (fac === "red" || fac === "blue")) {
+                    c.allBarracks[fac].push(e);
+                }
+                if (t === "loadhouse") {
+                    c.loadhouses.push(e);
+                }
+                if (e.isPlanned) {
+                    c.plannedBuildings.push(e);
+                    return;
+                }
+                if (e.isMarkedForRepair && !e.isDead && (fac === "red" || fac === "blue")) {
+                    c.markedForRepair[fac].push(e);
+                }
+                if (t === "keep") {
+                    if (fac === "red") { c.redKeep = e; c.dropoffs.red.push(e); }
+                    else if (fac === "blue") { c.blueKeep = e; c.dropoffs.blue.push(e); }
+                } else if (t === "house") {
+                    if (fac === "red") c.redHouses.push(e);
+                    else if (fac === "blue") c.blueHouses.push(e);
+                } else if (t === "barracks") {
+                    if (fac === "red") { c.redBarracks.push(e); c.militaryDropoffs.red.push(e); }
+                    else if (fac === "blue") { c.blueBarracks.push(e); c.militaryDropoffs.blue.push(e); }
+                } else if (t === "loadhouse") {
+                    if (fac === "red" || fac === "blue") {
+                        c.dropoffs[fac].push(e);
+                        c.militaryDropoffs[fac].push(e);
+                    }
+                } else if (t === "stables") {
+                    c.stables.push(e);
+                }
+            };
+        }
 
         for (let i = 0; i < buildings.length; i++) {
-            const e = buildings[i];
-            if (e.type === "tree" && e.state !== "dead") {
-                gsc.trees.push(e);
-            }
-            if (e.isPlanned) {
-                gsc.plannedBuildings.push(e);
-                continue;
-            }
-            if (e.type === "keep") {
-                if (e.faction === "red") gsc.redKeep = e;
-                else if (e.faction === "blue") gsc.blueKeep = e;
-            } else if (e.type === "house") {
-                if (e.faction === "red") gsc.redHouses.push(e);
-                else if (e.faction === "blue") gsc.blueHouses.push(e);
-            } else if (e.type === "barracks") {
-                if (e.faction === "red") gsc.redBarracks.push(e);
-                else if (e.faction === "blue") gsc.blueBarracks.push(e);
-            } else if (e.type === "stables") {
-                gsc.stables.push(e);
-            }
+            window.registerEntityInGameStateCache(buildings[i]);
         }
 
         activeUnits.forEach(e => {
@@ -240,6 +292,14 @@ function stepSimulation(deltaTime) {
                     fRes.gold += gemConsumed * 121;
                     if (keep) {
                         spawnFloatingText("+" + (gemConsumed * 121) + " Gold (Gem)", keep.x, keep.y + 5.5, keep.z, 0x00ffff);
+                    }
+                }
+                let waresConsumed = Math.min(peopleCount, fRes.fine_wares || 0);
+                if (waresConsumed > 0) {
+                    fRes.fine_wares -= waresConsumed;
+                    fRes.gold += waresConsumed * 10;
+                    if (keep) {
+                        spawnFloatingText("+" + (waresConsumed * 10) + " Gold (Wares)", keep.x, keep.y + 6.0, keep.z, 0xe0e0e0);
                     }
                 }
                 fRes.food -= needed;
@@ -353,8 +413,8 @@ function stepSimulation(deltaTime) {
                 // Check collisions to break disguise
                 if (unit.isDisguised) {
                     let broken = false;
-                    const uCellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((unit.x + 150) / SPATIAL_CELL_SIZE)));
-                    const uCellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((unit.z + 150) / SPATIAL_CELL_SIZE)));
+                    const uCellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((unit.x + MAP_HALF_W) / SPATIAL_CELL_SIZE)));
+                    const uCellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((unit.z + MAP_HALF_H) / SPATIAL_CELL_SIZE)));
                     for(let dx=-1; dx<=1 && !broken; dx++) {
                         for(let dz=-1; dz<=1 && !broken; dz++) {
                             const cx = uCellX + dx;
@@ -384,18 +444,186 @@ function stepSimulation(deltaTime) {
         });
     }
 
-    // Cleanup dead entities deferred to end of simulation tick
-    for (let i = entities.length - 1; i >= 0; i--) {
-        if (entities[i].isDead) {
-            entities.splice(i, 1);
+    // Cleanup dead entities deferred to end of simulation tick (in-place O(N) compaction)
+    let writeIdx = 0;
+    for (let i = 0; i < entities.length; i++) {
+        const ent = entities[i];
+        if (ent.isDead) {
+            entityById.delete(ent.id);
+        } else {
+            if (writeIdx !== i) entities[writeIdx] = ent;
+            writeIdx++;
         }
     }
+    entities.length = writeIdx;
     if (gameDifficulty === "pvp" && window.PvpLockstep) {
         window.PvpLockstep.onAfterSimTick(simTick);
     }
 }
 window.stepSimulation = stepSimulation;
 
+function _updateDynamicLineSegments(lineObj, posArr, colArr) {
+    if (!lineObj) return;
+    const vertCount = (posArr.length / 3) | 0;
+    let geo = lineObj.geometry;
+    let posAttr = geo.attributes.position;
+    let colAttr = geo.attributes.color;
+    const curCap = posAttr ? posAttr.count : 0;
+    if (!posAttr || !colAttr || curCap < vertCount || !geo.userData._isDynamicPool) {
+        const newCap = Math.max(256, vertCount * 2);
+        geo.dispose();
+        geo = new THREE.BufferGeometry();
+        geo.userData._isDynamicPool = true;
+        posAttr = new THREE.BufferAttribute(new Float32Array(newCap * 3), 3);
+        colAttr = new THREE.BufferAttribute(new Float32Array(newCap * 3), 3);
+        if (posAttr.setUsage) posAttr.setUsage(THREE.DynamicDrawUsage);
+        if (colAttr.setUsage) colAttr.setUsage(THREE.DynamicDrawUsage);
+        geo.setAttribute('position', posAttr);
+        geo.setAttribute('color', colAttr);
+        lineObj.geometry = geo;
+    }
+    if (vertCount > 0) {
+        const pBuf = posAttr.array;
+        const cBuf = colAttr.array;
+        const len = vertCount * 3;
+        for (let i = 0; i < len; i++) {
+            pBuf[i] = posArr[i];
+            cBuf[i] = colArr[i];
+        }
+        posAttr.needsUpdate = true;
+        colAttr.needsUpdate = true;
+    }
+    geo.setDrawRange(0, vertCount);
+}
+
+const _HB_MAX_INSTANCES = 2048;
+let _hbInstMesh = null;
+let _hbAttrCenter = null;
+let _hbAttrSize = null;
+let _hbAttrParams = null;
+
+function _ensureInstancedHealthBars() {
+    if (_hbInstMesh) return _hbInstMesh;
+    if (typeof scene === "undefined" || !scene) return null;
+    const planeGeo = new THREE.PlaneGeometry(1, 1);
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.index = planeGeo.index;
+    geo.attributes.position = planeGeo.attributes.position;
+    geo.attributes.uv = planeGeo.attributes.uv;
+
+    const centers = new Float32Array(_HB_MAX_INSTANCES * 3);
+    const sizes = new Float32Array(_HB_MAX_INSTANCES * 2);
+    const params = new Float32Array(_HB_MAX_INSTANCES * 4);
+    _hbAttrCenter = new THREE.InstancedBufferAttribute(centers, 3);
+    _hbAttrCenter.setUsage(THREE.DynamicDrawUsage);
+    _hbAttrSize = new THREE.InstancedBufferAttribute(sizes, 2);
+    _hbAttrSize.setUsage(THREE.DynamicDrawUsage);
+    _hbAttrParams = new THREE.InstancedBufferAttribute(params, 4);
+    _hbAttrParams.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute("aCenter", _hbAttrCenter);
+    geo.setAttribute("aSize", _hbAttrSize);
+    geo.setAttribute("aParams", _hbAttrParams);
+    geo.instanceCount = 0;
+
+    const mat = registerSharedGpuResource(new THREE.ShaderMaterial({
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        vertexShader: [
+            "attribute vec3 aCenter;",
+            "attribute vec2 aSize;",
+            "attribute vec4 aParams;",
+            "varying vec2 vUv;",
+            "varying vec4 vParams;",
+            "void main() {",
+            "  vUv = uv;",
+            "  vParams = aParams;",
+            "  vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);",
+            "  vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);",
+            "  vec3 worldPos = aCenter + camRight * (position.x * aSize.x) + camUp * (position.y * aSize.y);",
+            "  gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);",
+            "}"
+        ].join("\n"),
+        fragmentShader: [
+            "varying vec2 vUv;",
+            "varying vec4 vParams;",
+            "void main() {",
+            "  float hpRatio = clamp(vParams.x, 0.0, 1.0);",
+            "  float maxHp = max(1.0, vParams.y);",
+            "  float isSel = vParams.z;",
+            "  float fac = vParams.w;",
+            "  float bx = isSel > 0.5 ? (5.0 / 256.0) : (2.5 / 256.0);",
+            "  float by = isSel > 0.5 ? (5.0 / 32.0) : (2.5 / 32.0);",
+            "  vec3 borderCol = vec3(1.0, 0.92, 0.23);",
+            "  if (fac > 0.5 && fac < 1.5) borderCol = vec3(0.827, 0.184, 0.184);",
+            "  else if (fac >= 1.5) borderCol = vec3(0.098, 0.463, 0.824);",
+            "  if (vUv.x < bx || vUv.x > 1.0 - bx || vUv.y < by || vUv.y > 1.0 - by) {",
+            "    gl_FragColor = vec4(borderCol, 1.0);",
+            "    return;",
+            "  }",
+            "  float ix = (vUv.x - bx) / max(0.001, 1.0 - 2.0 * bx);",
+            "  vec4 bg = vec4(0.0, 0.0, 0.0, 0.7);",
+            "  if (ix > hpRatio) { gl_FragColor = bg; return; }",
+            "  float totalSlivers = ceil(maxHp / 25.0);",
+            "  float sliverPos = ix * totalSlivers;",
+            "  float sliverIdx = floor(sliverPos);",
+            "  float localFrac = fract(sliverPos);",
+            "  float gapFrac = totalSlivers > 64.0 ? 0.0 : (totalSlivers > 32.0 ? 0.12 : 0.18);",
+            "  if (sliverIdx < totalSlivers - 1.0 && localFrac > 1.0 - gapFrac) {",
+            "    gl_FragColor = bg; return;",
+            "  }",
+            "  vec3 fillCol = vec3(0.224, 1.0, 0.078);",
+            "  if (sliverIdx < 0.5) fillCol = vec3(0.957, 0.263, 0.212);",
+            "  else if (sliverIdx < 1.5) fillCol = vec3(1.0, 0.596, 0.0);",
+            "  else if (sliverIdx < 2.5) fillCol = vec3(1.0, 0.922, 0.231);",
+            "  gl_FragColor = vec4(fillCol, 1.0);",
+            "}"
+        ].join("\n")
+    }));
+    registerSharedGpuResource(geo);
+    _hbInstMesh = new THREE.Mesh(geo, mat);
+    _hbInstMesh.frustumCulled = false;
+    _hbInstMesh.renderOrder = 1000;
+    _hbInstMesh.raycast = typeof _noopRaycast === "function" ? _noopRaycast : function() {};
+    scene.add(_hbInstMesh);
+    return _hbInstMesh;
+}
+
+function _pushInstancedHealthBar(ent, hbSetting, selectedSet, countObj) {
+    if (!ent || ent.state === "dead" || ent.isSimHidden || (ent.mesh && !ent.mesh.visible)) return;
+    if (ent.type === "tree" || ent.type === "tower_tile" || ent.isPlanned) return;
+    const maxHp = ent.maxHealth || (BASE_STATS[ent.type] && BASE_STATS[ent.type].maxHp) || 100;
+    const currentHp = ent.health || 0;
+    const isHurt = currentHp < maxHp;
+    const isSelected = selectedSet ? selectedSet.has(ent) : false;
+    let shouldShow = false;
+    if (hbSetting === "always") shouldShow = true;
+    else if (hbSetting === "default") shouldShow = (isHurt || isSelected);
+    if (!shouldShow) return;
+    const idx = countObj.count;
+    if (idx >= _HB_MAX_INSTANCES) return;
+    const cArr = _hbAttrCenter.array;
+    const sArr = _hbAttrSize.array;
+    const pArr = _hbAttrParams.array;
+    const drawY = (ent.mesh ? ent.mesh.position.y : ent.y) + (ent.height || 1.5) + 0.8;
+    const drawX = ent.mesh ? ent.mesh.position.x : ent.x;
+    const drawZ = ent.mesh ? ent.mesh.position.z : ent.z;
+    const i3 = idx * 3;
+    cArr[i3] = drawX;
+    cArr[i3 + 1] = drawY;
+    cArr[i3 + 2] = drawZ;
+    const diameter = (ent.radius || 0.5) * 2.0;
+    const wBar = Math.max(1.0, diameter);
+    const i2 = idx * 2;
+    sArr[i2] = wBar;
+    sArr[i2 + 1] = wBar * 0.125;
+    const i4 = idx * 4;
+    pArr[i4] = Math.max(0, Math.min(1, currentHp / Math.max(1, maxHp)));
+    pArr[i4 + 1] = maxHp;
+    pArr[i4 + 2] = isSelected ? 1.0 : 0.0;
+    pArr[i4 + 3] = ent.faction === "red" ? 1.0 : (ent.faction === "blue" ? 2.0 : 0.0);
+    countObj.count = idx + 1;
+}
 function renderFrame(frameDt) {
     renderFrameCount++;
     if (!window.__timerEl) window.__timerEl = document.getElementById("game-timer");
@@ -407,36 +635,50 @@ function renderFrame(frameDt) {
             window.__lastTimeStr = newTimeStr;
         }
     }
-    if (window.uiNeedsUpdate) {
+    const uiNowMs = performance.now();
+    if (window.uiNeedsUpdate && uiNowMs - (window._lastForceUiMs || 0) >= 80) {
         forceUpdateUI();
         window.uiNeedsUpdate = false;
+        window._lastForceUiMs = uiNowMs;
     }
-    if (!isGameOver && renderFrameCount % 15 === 0 && selectedEntities.length > 0) {
+    if (!isGameOver && (window.selectionHudNeedsUpdate || (renderFrameCount % 15 === 0 && selectedEntities.length > 0)) && uiNowMs - (window._lastSelHudMs || 0) >= 80) {
         updateSelectionHUD();
     }
     handleCameraMovement(frameDt);
 
-    entities.forEach(e => {
-        if (e.mesh && e.state !== "dead" && !e.isPlanned && e.baseSpeed === 0 && e.type !== "projectile" && !e.mesh.userData.isStaticMatrixApplied) {
-            e.mesh.updateMatrixWorld(true);
-            e.mesh.matrixAutoUpdate = false;
-            e.mesh.traverse(child => {
-                if (child.isMesh || child.isGroup) {
-                    child.matrixAutoUpdate = false;
-                    child.updateMatrixWorld(true);
+    const pendingStatic = window.__pendingStaticEntities;
+    if (pendingStatic && pendingStatic.length > 0) {
+        for (let i = 0; i < pendingStatic.length; i++) {
+            const e = pendingStatic[i];
+            e._staticQueued = false;
+            if (e.mesh && e.state !== "dead" && !e.isPlanned && e.baseSpeed === 0 && e.type !== "projectile" && !e.mesh.userData.isStaticMatrixApplied) {
+                e.mesh.updateMatrixWorld(true);
+                e.mesh.matrixAutoUpdate = false;
+                e.mesh.traverse(child => {
+                    if (child.isMesh || child.isGroup) {
+                        child.matrixAutoUpdate = false;
+                        child.updateMatrixWorld(true);
+                    }
+                });
+                e.mesh.userData.isStaticMatrixApplied = true;
+            }
+        }
+        pendingStatic.length = 0;
+    }
+    if (renderFrameCount % 15 === 0) {
+        const lhList = (window.__gameStateCache && window.__gameStateCache.loadhouses) ? window.__gameStateCache.loadhouses : entities;
+        for (let i = 0; i < lhList.length; i++) {
+            const e = lhList[i];
+            if (e.type === "loadhouse" && e.cratesGroup && e.state !== "dead") {
+                const currentStorage = sumObjectValues(e.storage);
+                const cratesToShow = Math.min(8, Math.ceil((currentStorage / 200) * 8));
+                const crates = e.cratesGroup.children;
+                for (let idx = 0; idx < crates.length; idx++) {
+                    crates[idx].visible = idx < cratesToShow;
                 }
-            });
-            e.mesh.userData.isStaticMatrixApplied = true;
+            }
         }
-        if (renderFrameCount % 15 === 0 && e.type === "loadhouse" && e.cratesGroup) {
-            let currentStorage = 0;
-            if (e.storage) currentStorage = Object.values(e.storage).reduce((a,b)=>a+b,0);
-            const cratesToShow = Math.min(8, Math.ceil((currentStorage / 200) * 8));
-            e.cratesGroup.children.forEach((crate, idx) => {
-                crate.visible = idx < cratesToShow;
-            });
-        }
-    });
+    }
 
     const activeUnits = window.__activeUnits || [];
     const buildings = window.__buildings || [];
@@ -506,78 +748,106 @@ function renderFrame(frameDt) {
             }
         });
 
-        if (moveMarkersLine) {
-            moveMarkersLine.geometry.dispose();
-            moveMarkersLine.geometry = new THREE.BufferGeometry();
-            moveMarkersLine.geometry.setAttribute('position', new THREE.Float32BufferAttribute(movePos, 3));
-            moveMarkersLine.geometry.setAttribute('color', new THREE.Float32BufferAttribute(moveCol, 3));
+        _updateDynamicLineSegments(moveMarkersLine, movePos, moveCol);
+        let rangeKey = (isFightMoveQueued ? "F" : (attackGroundMode ? "G" : ""));
+        if (rangeKey && selectedEntities.length > 0) {
+            let sig = selectedEntities.length;
+            for (let si = 0; si < selectedEntities.length; si++) {
+                const se = selectedEntities[si];
+                sig = (Math.imul(sig, 31) + se.id + Math.round(se.x * 10) * 7 + Math.round(se.y * 10) * 13 + Math.round(se.z * 10) * 19) | 0;
+            }
+            rangeKey += "_" + sig;
         }
-        const rangePos = [];
-        const rangeCol = [];
-        if (isFightMoveQueued || attackGroundMode) {
-            const numSegments = 32;
-            selectedEntities.forEach(ent => {
-                if (ent.faction === localFaction && ent.state !== "dead" && (ent.baseSpeed > 0 || ent.type === "peasant")) {
-                    if (ent.type === "siege_tower" || ent.type === "siege_shield") return;
-                    const wStats = (ent.weapon && WEAPONS[ent.weapon]) ? WEAPONS[ent.weapon] : { range: (ent.type === "king" ? 1.3 : 0.9) };
-                    const r = wStats ? wStats.range : 0;
-                    if (r > 0) {
-                        const cx = ent.x;
-                        const cy = ent.y;
-                        const cz = ent.z;
-                        const isRanged = (wStats.type === "bow" || wStats.type === "crossbow" || wStats.type === "catapult");
+        if (rangeKey !== window.__lastRangeMarkerKey) {
+            window.__lastRangeMarkerKey = rangeKey;
+            const rangePos = [];
+            const rangeCol = [];
+            if (isFightMoveQueued || attackGroundMode) {
+                const numSegments = 32;
+                selectedEntities.forEach(ent => {
+                    if (ent.faction === localFaction && ent.state !== "dead" && (ent.baseSpeed > 0 || ent.type === "peasant")) {
+                        if (ent.type === "siege_tower" || ent.type === "siege_shield") return;
+                        const wStats = (ent.weapon && WEAPONS[ent.weapon]) ? WEAPONS[ent.weapon] : { range: (ent.type === "king" ? 1.3 : 0.9) };
+                        const r = wStats ? wStats.range : 0;
+                        if (r > 0) {
+                            const cx = ent.x;
+                            const cy = ent.y;
+                            const cz = ent.z;
+                            const isRanged = (wStats.type === "bow" || wStats.type === "crossbow" || wStats.type === "catapult");
 
-                        let points = [];
-                        for (let i = 0; i < numSegments; i++) {
-                            const theta = (i / numSegments) * Math.PI * 2;
-                            let minR = 0;
-                            let maxR = r * 3.0; // handle downhill height advantage
-                            let bestR = 0;
-                            for (let step = 0; step < 10; step++) {
-                                let midR = (minR + maxR) / 2;
-                                let tx = cx + midR * Math.cos(theta);
-                                let tz = cz + midR * Math.sin(theta);
-                                let ty = getTerrainHeight(tx, tz);
-                                let heightAdv = isRanged ? Math.max(0, cy - ty) : 0;
-                                // 0.1 for attack_ground pseudo-target radius, consistent with handleCombat
-                                let attackRange = r + heightAdv + ent.radius + 0.1;
-                                let dist = Math.hypot(tx - cx, ty - cy, tz - cz);
-                                if (dist <= attackRange) {
-                                    bestR = midR;
-                                    minR = midR;
-                                } else {
-                                    maxR = midR;
+                            let points = [];
+                            for (let i = 0; i < numSegments; i++) {
+                                const theta = (i / numSegments) * Math.PI * 2;
+                                let minR = 0;
+                                let maxR = r * 3.0;
+                                let bestR = 0;
+                                for (let step = 0; step < 10; step++) {
+                                    let midR = (minR + maxR) / 2;
+                                    let tx = cx + midR * Math.cos(theta);
+                                    let tz = cz + midR * Math.sin(theta);
+                                    let ty = getTerrainHeight(tx, tz);
+                                    let heightAdv = isRanged ? Math.max(0, cy - ty) : 0;
+                                    let attackRange = r + heightAdv + ent.radius + 0.1;
+                                    let dist = Math.hypot(tx - cx, ty - cy, tz - cz);
+                                    if (dist <= attackRange) {
+                                        bestR = midR;
+                                        minR = midR;
+                                    } else {
+                                        maxR = midR;
+                                    }
                                 }
+                                let px = cx + bestR * Math.cos(theta);
+                                let pz = cz + bestR * Math.sin(theta);
+                                let py = getTerrainHeight(px, pz) + 0.25;
+                                points.push({x: px, y: py, z: pz});
                             }
-                            let px = cx + bestR * Math.cos(theta);
-                            let pz = cz + bestR * Math.sin(theta);
-                            let py = getTerrainHeight(px, pz) + 0.25; // float slightly above terrain
-                            points.push({x: px, y: py, z: pz});
-                        }
 
-                        for (let i = 0; i < numSegments; i++) {
-                            const p1 = points[i];
-                            const p2 = points[(i + 1) % numSegments];
-                            rangePos.push(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z);
-                            rangeCol.push(1, 0, 0, 1, 0, 0); // fine red line
+                            for (let i = 0; i < numSegments; i++) {
+                                const p1 = points[i];
+                                const p2 = points[(i + 1) % numSegments];
+                                rangePos.push(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z);
+                                rangeCol.push(1, 0, 0, 1, 0, 0);
+                            }
                         }
                     }
-                }
-            });
-        }
-        if (rangeMarkersLine) {
-            rangeMarkersLine.geometry.dispose();
-            rangeMarkersLine.geometry = new THREE.BufferGeometry();
-            rangeMarkersLine.geometry.setAttribute('position', new THREE.Float32BufferAttribute(rangePos, 3));
-            rangeMarkersLine.geometry.setAttribute('color', new THREE.Float32BufferAttribute(rangeCol, 3));
+                });
+            }
+            _updateDynamicLineSegments(rangeMarkersLine, rangePos, rangeCol);
         }
     }
 
-    // Spy Disguise Visuals & Assassin Stealth Mechanic
-    activeUnits.forEach(unit => {
-        if (unit.isDead || unit.state === "dead") return;
+    // Interpolate mobile unit render transforms (>60 Hz smooth rendering without mutating sim state)
+    const interpAlpha = (isGameStarted && !window.isPaused && typeof simAccumulator !== "undefined" && typeof SIM_FIXED_DT !== "undefined" && SIM_FIXED_DT > 0)
+        ? Math.min(1.0, Math.max(0.0, simAccumulator / SIM_FIXED_DT))
+        : 1.0;
+
+    // Spy Disguise Visuals, Assassin Stealth Mechanic & Render Interpolation
+    for (let ui = 0; ui < activeUnits.length; ui++) {
+        const unit = activeUnits[ui];
+        if (unit.isDead || unit.state === "dead") continue;
+        if (unit.baseSpeed > 0 && !unit.isSimHidden && unit.mesh) {
+            const px = unit.prevX !== undefined ? unit.prevX : unit.x;
+            const py = unit.prevY !== undefined ? unit.prevY : unit.y;
+            const pz = unit.prevZ !== undefined ? unit.prevZ : unit.z;
+            const dx = unit.x - px;
+            const dy = unit.y - py;
+            const dz = unit.z - pz;
+            if ((dx * dx + dz * dz) <= 4.0 && Math.abs(dy) <= 1.3 && interpAlpha < 1.0) {
+                unit.mesh.position.set(px + dx * interpAlpha, py + dy * interpAlpha, pz + dz * interpAlpha);
+                const curRot = unit.rotationY !== undefined ? unit.rotationY : unit.mesh.rotation.y;
+                const prevRot = unit.prevRotY !== undefined ? unit.prevRotY : curRot;
+                let dRot = curRot - prevRot;
+                while (dRot > Math.PI) dRot -= Math.PI * 2;
+                while (dRot < -Math.PI) dRot += Math.PI * 2;
+                unit.mesh.rotation.y = prevRot + dRot * interpAlpha;
+            } else {
+                unit.mesh.position.set(unit.x, unit.y, unit.z);
+                if (unit.rotationY !== undefined) unit.mesh.rotation.y = unit.rotationY;
+            }
+        }
         if (unit.weapon === "Spy" && unit.mesh) {
-            const body = unit.mesh.children.find(c => c.name === "spyBody");
+            const animRefs = unit.mesh.userData && unit.mesh.userData._animRefs;
+            const body = (animRefs && animRefs.spyBody !== undefined) ? animRefs.spyBody : unit.mesh.children.find(c => c.name === "spyBody");
             if (body) {
                 makeMaterialUnique(body);
                 if (unit.isDisguised) {
@@ -590,8 +860,8 @@ function renderFrame(frameDt) {
         // Assassin Stealth Mechanic
         if (unit.weapon === "Assassin") {
             let minEnemyDist = Infinity;
-            const uCellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((unit.x + 150) / SPATIAL_CELL_SIZE)));
-            const uCellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((unit.z + 150) / SPATIAL_CELL_SIZE)));
+            const uCellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((unit.x + MAP_HALF_W) / SPATIAL_CELL_SIZE)));
+            const uCellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((unit.z + MAP_HALF_H) / SPATIAL_CELL_SIZE)));
             for(let dx=-1; dx<=1; dx++) {
                 for(let dz=-1; dz<=1; dz++) {
                     const cx = uCellX + dx;
@@ -615,191 +885,149 @@ function renderFrame(frameDt) {
             let hasMask = (unit.killCount > 0);
 
             if (unit.faction !== localFaction) {
-                // Enemy assassin fading in for local player
                 if (hasMask) {
                     if (minEnemyDist > 16.0) {
-                        bodyOpacity = 0.0;
-                        maskOpacity = 0.0;
-                        isVisible = false;
+                        bodyOpacity = 0.0; maskOpacity = 0.0; isVisible = false;
                     } else if (minEnemyDist > 10.0) {
-                        bodyOpacity = 0.0;
-                        maskOpacity = 1.0 - ((minEnemyDist - 10.0) / 6.0) * 0.9;
+                        bodyOpacity = 0.0; maskOpacity = 1.0 - ((minEnemyDist - 10.0) / 6.0) * 0.9;
                     } else if (minEnemyDist > 5.0) {
-                        bodyOpacity = 1.0 - ((minEnemyDist - 5.0) / 5.0) * 0.9;
-                        maskOpacity = 1.0;
-                    } else {
-                        bodyOpacity = 1.0;
-                        maskOpacity = 1.0;
+                        bodyOpacity = 1.0 - ((minEnemyDist - 5.0) / 5.0) * 0.9; maskOpacity = 1.0;
                     }
                 } else {
                     if (minEnemyDist > 16.0) {
-                        bodyOpacity = 0.0;
-                        isVisible = false;
-                    } else if (minEnemyDist <= 10.0) {
-                        bodyOpacity = 1.0;
-                    } else {
+                        bodyOpacity = 0.0; isVisible = false;
+                    } else if (minEnemyDist > 10.0) {
                         bodyOpacity = 1.0 - ((minEnemyDist - 10.0) / 6.0) * 0.9;
                     }
                     maskOpacity = bodyOpacity;
                 }
             } else {
-                // Player's own assassin
                 bodyOpacity = minEnemyDist <= 15.0 ? 1.0 : 0.6;
                 maskOpacity = bodyOpacity;
             }
             if (unit.mesh) {
                 unit.mesh.visible = isVisible;
-                unit.mesh.traverse(c => {
-                    if (c.isMesh && c.material) {
-                        let isMaskPart = false;
-                        let p = c;
-                        while (p) {
-                            if (p.name === "assassinMask") { isMaskPart = true; break; }
-                            p = p.parent;
-                        }
-                        if (isMaskPart || c.name.startsWith("assassin")) {
-                            if (typeof makeMaterialUnique === "function") makeMaterialUnique(c);
-                            c.material.opacity = isMaskPart ? maskOpacity : bodyOpacity;
-                            c.material.transparent = true;
-                        }
+                if (isVisible) {
+                    if (!unit._stealthParts) {
+                        unit._stealthParts = [];
+                        unit.mesh.traverse(c => {
+                            if (c.isMesh && c.material) {
+                                let isMaskPart = false;
+                                let p = c;
+                                while (p) {
+                                    if (p.name === "assassinMask") { isMaskPart = true; break; }
+                                    p = p.parent;
+                                }
+                                if (isMaskPart || c.name.startsWith("assassin")) {
+                                    if (typeof makeMaterialUnique === "function") makeMaterialUnique(c);
+                                    c.material.transparent = true;
+                                    unit._stealthParts.push({ mesh: c, isMaskPart });
+                                }
+                            }
+                        });
                     }
-                });
+                    for (let sp = 0; sp < unit._stealthParts.length; sp++) {
+                        const part = unit._stealthParts[sp];
+                        part.mesh.material.opacity = part.isMaskPart ? maskOpacity : bodyOpacity;
+                    }
+                }
             }
         }
-    });
+    }
     updateParticles(frameDt);
     if (renderFrameCount % 5 === 0) drawMinimap();
 
-    // Update Healthbars
+    // Update Instanced Healthbars (1 draw call)
     if (!window.__hbSettingEl) window.__hbSettingEl = document.getElementById('healthbar-setting');
     const hbSettingEl = window.__hbSettingEl;
     const hbSetting = hbSettingEl ? hbSettingEl.value : 'default';
-    activeUnits.concat(buildings).forEach(ent => {
-        if (!ent || ent.type === "tower_tile" || ent.type === "tree" || ent.type === "iron" || ent.type === "stone" || ent.type === "gold" || ent.type === "wall_column" || ent.type === "wall_ramp" || ent.type === "gatehouse" || ent.type === "tower") return;
-        if (!ent.mesh || ent.isDead || ent.state === "dead") {
-            if (ent.healthBar) {
-                scene.remove(ent.healthBar);
-                if (ent.healthBar.material) {
-                    if (ent.healthBar.material.map) ent.healthBar.material.map.dispose();
-                    ent.healthBar.material.dispose();
-                }
-                if (ent.healthTexture) ent.healthTexture.dispose();
-                ent.healthBar = null;
-            }
-            return;
-        }
-
-        const maxHp = ent.maxHealth || (BASE_STATS[ent.type] && BASE_STATS[ent.type].maxHp) || 100;
-        const currentHp = ent.health || 0;
-        const isHurt = currentHp < maxHp;
-        const isSelected = selectedEntities.includes(ent);
-
-        let shouldShow = false;
-        if (hbSetting === 'always') shouldShow = true;
-        else if (hbSetting === 'default') shouldShow = (isHurt || isSelected);
-
-        if (shouldShow) {
-            if (!ent.healthBar) {
-                ent.healthCanvas = document.createElement('canvas');
-                ent.healthCanvas.width = 256;
-                ent.healthCanvas.height = 32;
-                ent.healthTexture = new THREE.CanvasTexture(ent.healthCanvas);
-                ent.healthTexture.minFilter = THREE.NearestFilter;
-                ent.healthTexture.magFilter = THREE.NearestFilter;
-
-                const mat = new THREE.SpriteMaterial({ map: ent.healthTexture, depthTest: false, transparent: true });
-                ent.healthBar = new THREE.Sprite(mat);
-                ent.healthBar.renderOrder = 1000;
-
-                // Scale bar based on unit radius (diameter of unit)
-                const diameter = (ent.radius || 0.5) * 2.0;
-                ent.healthBar.scale.set(Math.max(1.0, diameter), Math.max(1.0, diameter) * 0.125, 1);
-
-                scene.add(ent.healthBar);
-                ent.lastHealthRendered = -1;
-                ent.lastSelectedRendered = null;
-            }
-
-            ent.healthBar.visible = true;
-            ent.healthBar.position.set(ent.x, ent.y + (ent.height || 1.5) + 0.8, ent.z);
-
-            // Only redraw canvas if health or selection state changed
-            if (ent.lastHealthRendered !== currentHp || ent.lastSelectedRendered !== isSelected) {
-                const ctx = ent.healthCanvas.getContext('2d');
-                const w = ent.healthCanvas.width;
-                const h = ent.healthCanvas.height;
-
-                ctx.clearRect(0, 0, w, h);
-
-                // Background
-                ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
-                ctx.fillRect(0, 0, w, h);
-
-                // Border color based on faction
-                let teamColor = "#ffeb3b";
-                if (ent.faction === "red") teamColor = "#d32f2f";
-                else if (ent.faction === "blue") teamColor = "#1976d2";
-
-                ctx.strokeStyle = teamColor;
-                ctx.lineWidth = isSelected ? 10 : 5;
-                ctx.strokeRect(0, 0, w, h);
-
-                const innerX = isSelected ? 5 : 2.5;
-                const innerY = isSelected ? 5 : 2.5;
-                const innerW = w - innerX * 2;
-                const innerH = h - innerY * 2;
-
-                const hpPerSliver = 25;
-                const totalSlivers = Math.ceil(maxHp / hpPerSliver);
-
-                // Gap between slivers
-                const gap = totalSlivers > 64 ? 0 : (totalSlivers > 32 ? 1 : 2);
-                const sliverWidth = (innerW - (totalSlivers - 1) * gap) / totalSlivers;
-                const currentSlivers = Math.max(0, currentHp) / hpPerSliver;
-
-                for (let i = 0; i < Math.ceil(currentSlivers); i++) {
-                    let color = "#39ff14"; // Neon Green
-                    if (i === 0) color = "#f44336"; // Red
-                    else if (i === 1) color = "#ff9800"; // Orange
-                    else if (i === 2) color = "#ffeb3b"; // Yellow
-
-                    ctx.fillStyle = color;
-
-                    let drawWidth = sliverWidth;
-                    if (i === Math.floor(currentSlivers)) {
-                        drawWidth = sliverWidth * (currentSlivers % 1);
-                    }
-
-                    ctx.fillRect(innerX + i * (sliverWidth + gap), innerY, drawWidth, innerH);
-                }
-
-                ent.healthTexture.needsUpdate = true;
-                ent.lastHealthRendered = currentHp;
-                ent.lastSelectedRendered = isSelected;
-            }
-
+    const hbInstMesh = _ensureInstancedHealthBars();
+    if (hbInstMesh) {
+        if (hbSetting === 'off') {
+            hbInstMesh.geometry.instanceCount = 0;
+            hbInstMesh.visible = false;
         } else {
-            if (ent.healthBar) {
-                ent.healthBar.visible = false;
+            const selectedSet = selectedEntities.length > 0 ? new Set(selectedEntities) : null;
+            const hbCounter = { count: 0 };
+            for (let i = 0; i < activeUnits.length; i++) {
+                _pushInstancedHealthBar(activeUnits[i], hbSetting, selectedSet, hbCounter);
+            }
+            const hbBuildings = (window.__gameStateCache && window.__gameStateCache.healthbarBuildings) ? window.__gameStateCache.healthbarBuildings : buildings;
+            for (let i = 0; i < hbBuildings.length; i++) {
+                _pushInstancedHealthBar(hbBuildings[i], hbSetting, selectedSet, hbCounter);
+            }
+            hbInstMesh.visible = hbCounter.count > 0;
+            hbInstMesh.geometry.instanceCount = hbCounter.count;
+            if (hbCounter.count > 0) {
+                _hbAttrCenter.needsUpdate = true;
+                _hbAttrSize.needsUpdate = true;
+                _hbAttrParams.needsUpdate = true;
             }
         }
-    });
+    }
 
+    if (window.updateShadowCameraFrustum) window.updateShadowCameraFrustum();
     renderer.render(scene, camera);
+
+    if (window.__perfOverlayVisible) {
+        window.__perfFrameCounter = (window.__perfFrameCounter || 0) + 1;
+        window.__perfDtAccum = (window.__perfDtAccum || 0) + frameDt;
+        if (window.__perfFrameCounter >= 15) {
+            const fps = Math.round(window.__perfFrameCounter / Math.max(0.001, window.__perfDtAccum));
+            window.__perfFrameCounter = 0;
+            window.__perfDtAccum = 0;
+            const perfEl = document.getElementById("perf-overlay");
+            if (perfEl) {
+                const calls = (renderer && renderer.info) ? renderer.info.render.calls : 0;
+                const tris = (renderer && renderer.info) ? renderer.info.render.triangles : 0;
+                const simStr = (window.__lastSimMs !== undefined) ? window.__lastSimMs.toFixed(2) : "0.00";
+                let pvpStr = "";
+                if (typeof gameDifficulty !== "undefined" && gameDifficulty === "pvp" && window.PvpNetwork && window.PvpLockstep) {
+                    const ping = window.PvpNetwork.getPingMs();
+                    const dly = window.PvpLockstep.getInputDelayTurns ? window.PvpLockstep.getInputDelayTurns() : 2;
+                    pvpStr = `\nPvP: ${ping !== null ? ping + "ms" : "P2P"} | Delay: ${dly} turns`;
+                }
+                perfEl.textContent = `FPS: ${fps} | Sim: ${simStr}ms\nDrawCalls: ${calls} | Tris: ${tris}\nEntities: ${entities.length}${pvpStr}`;
+            }
+        }
+    }
 }
 
 function gameLoop(timestamp) {
+    requestAnimationFrame(gameLoop);
     if (!isGameStarted) {
         lastTime = timestamp; // Keep clock fresh so deltaTime doesn't jump
         simAccumulator = 0;
-        requestAnimationFrame(gameLoop);
         return;
     }
     if (window.isPaused) {
         lastTime = timestamp;
         simAccumulator = 0;
-        renderer.render(scene, camera);
-        requestAnimationFrame(gameLoop);
+        if (window.updateShadowCameraFrustum) window.updateShadowCameraFrustum();
+    renderer.render(scene, camera);
+
+    if (window.__perfOverlayVisible) {
+        window.__perfFrameCounter = (window.__perfFrameCounter || 0) + 1;
+        window.__perfDtAccum = (window.__perfDtAccum || 0) + frameDt;
+        if (window.__perfFrameCounter >= 15) {
+            const fps = Math.round(window.__perfFrameCounter / Math.max(0.001, window.__perfDtAccum));
+            window.__perfFrameCounter = 0;
+            window.__perfDtAccum = 0;
+            const perfEl = document.getElementById("perf-overlay");
+            if (perfEl) {
+                const calls = (renderer && renderer.info) ? renderer.info.render.calls : 0;
+                const tris = (renderer && renderer.info) ? renderer.info.render.triangles : 0;
+                const simStr = (window.__lastSimMs !== undefined) ? window.__lastSimMs.toFixed(2) : "0.00";
+                let pvpStr = "";
+                if (typeof gameDifficulty !== "undefined" && gameDifficulty === "pvp" && window.PvpNetwork && window.PvpLockstep) {
+                    const ping = window.PvpNetwork.getPingMs();
+                    const dly = window.PvpLockstep.getInputDelayTurns ? window.PvpLockstep.getInputDelayTurns() : 2;
+                    pvpStr = `\nPvP: ${ping !== null ? ping + "ms" : "P2P"} | Delay: ${dly} turns`;
+                }
+                perfEl.textContent = `FPS: ${fps} | Sim: ${simStr}ms\nDrawCalls: ${calls} | Tris: ${tris}\nEntities: ${entities.length}${pvpStr}`;
+            }
+        }
+    }
         return;
     }
     if (!lastTime) lastTime = timestamp;
@@ -811,28 +1039,34 @@ function gameLoop(timestamp) {
     const maxTicks = (gameDifficulty === "pvp" && window.PvpLockstep && window.PvpLockstep.getMaxCatchupTicks)
         ? window.PvpLockstep.getMaxCatchupTicks()
         : MAX_SIM_TICKS_PER_FRAME;
+    const simStepStartMs = (maxTicks > MAX_SIM_TICKS_PER_FRAME || window.__perfOverlayVisible) ? performance.now() : 0;
     while (simAccumulator >= SIM_FIXED_DT && ticksRun < maxTicks) {
+        if (ticksRun >= MAX_SIM_TICKS_PER_FRAME && (performance.now() - simStepStartMs) >= 14.0) {
+            break;
+        }
         if (gameDifficulty === "pvp" && window.PvpLockstep && !window.PvpLockstep.canStepTick(simTick)) {
             simAccumulator = Math.min(simAccumulator, SIM_FIXED_DT * 2);
             break;
         }
-        stepSimulation(SIM_FIXED_DT);
         simAccumulator -= SIM_FIXED_DT;
         ticksRun++;
+        stepSimulation(SIM_FIXED_DT);
     }
     if (ticksRun === maxTicks && simAccumulator > SIM_FIXED_DT) {
         simAccumulator = 0;
     }
+    if (window.__perfOverlayVisible && ticksRun > 0) {
+        window.__lastSimMs = performance.now() - (simStepStartMs || timestamp);
+    }
 
     renderFrame(frameDt);
-    requestAnimationFrame(gameLoop);
 }
 // Deal Damage
 function dealDamage(attacker, victim, amount) {
     if (!victim || victim.state === "dead" || victim.isGroundTarget) return;
 
     if (victim.type === "tower_tile" && victim.parentId) {
-        let parentTower = entities.find(e => e.id === victim.parentId);
+        let parentTower = getEntityById(victim.parentId);
         if (parentTower && parentTower.state !== "dead") {
             victim = parentTower;
         } else {
@@ -894,7 +1128,7 @@ function dealDamage(attacker, victim, amount) {
         triggerDeath(victim, attacker);
     }
     if (selectedEntities.includes(victim) || selectedEntities.includes(attacker)) {
-        updateSelectionHUD();
+        window.selectionHudNeedsUpdate = true;
     }
 }
 window.killEntity = function(id, faction) {
@@ -903,7 +1137,7 @@ window.killEntity = function(id, faction) {
         return;
     }
     const ownerFac = faction || localFaction;
-    const e = entities.find(x => x.id === id);
+    const e = getEntityById(id);
     if (e && e.faction === ownerFac) {
         triggerDeath(e, null);
         updateUI();
@@ -912,8 +1146,24 @@ window.killEntity = function(id, faction) {
 // Death Trigger
 function triggerDeath(victim, killer) {
     if (victim.state === "dead") return;
-    if (victim.type === "tree") window.minimapBgDirty = true;
+    if (victim.type === "tree" || (victim.baseSpeed === 0 && victim.type !== "projectile" && !victim.isPlanned)) window.minimapBgDirty = true;
+    if (victim.type === "tree" && victim._forestInstanceId !== undefined && window.__forestInstancedMesh) {
+        const zeroM = new THREE.Matrix4().makeScale(0, 0, 0);
+        window.__forestInstancedMesh.setMatrixAt(victim._forestInstanceId, zeroM);
+        window.__forestInstancedMesh.instanceMatrix.needsUpdate = true;
+    }
+    if (selectedEntities.includes(victim)) window.selectionHudNeedsUpdate = true;
+    if (victim.type === "wall_column" || victim.type === "gatehouse" || victim.type === "keep" || victim.type === "wall_ramp" || victim.type === "tower_tile") {
+        window.__raycastStructuresDirty = true;
+    }
     victim.state = "dead";
+    if (typeof playSfxAt === "function") {
+        if (!victim.isPlanned && victim.baseSpeed === 0 && victim.type !== "tree" && victim.type !== "tower_tile") {
+            playSfxAt("building_collapse", victim.x, victim.z);
+        } else if (victim.baseSpeed > 0 && victim.type !== "projectile") {
+            playSfxAt("unit_death", victim.x, victim.z);
+        }
+    }
     victim.targetEntity = null;
     victim.targetPosition = null;
     victim.path = null;
@@ -949,18 +1199,23 @@ function triggerDeath(victim, killer) {
     }
     if (victim.type === "tower" && victim.childTiles) {
         victim.childTiles.forEach(tileId => {
-            let tile = entities.find(e => e.id === tileId);
+            let tile = getEntityById(tileId);
             if (tile && tile.state !== "dead") triggerDeath(tile, killer);
         });
     }
     if (victim.baseSpeed === 0) {
         buildingGridDirty = true;
-        // Free any workers assigned to this destroyed building to prevent them from becoming stuck in zombie states
-        entities.forEach(e => {
-            if (e.type === "peasant" && (e.workerBuilding === victim || e.targetSiegeShop === victim)) {
-                releaseWorkerFromBuilding(e, victim);
-            }
-        });
+        if (typeof window.invalidatePlannedWallsCache === "function") {
+            window.invalidatePlannedWallsCache(victim.faction);
+        }
+        if (victim.type !== "tree") {
+            // Free any workers assigned to this destroyed building to prevent them from becoming stuck in zombie states
+            entities.forEach(e => {
+                if (e.type === "peasant" && (e.workerBuilding === victim || e.targetSiegeShop === victim)) {
+                    releaseWorkerFromBuilding(e, victim);
+                }
+            });
+        }
     }
     if (killer) {
         killer.killCount++;
@@ -1022,10 +1277,6 @@ function triggerDeath(victim, killer) {
         if (victim.healthTexture) victim.healthTexture.dispose();
         victim.healthBar = null;
     }
-    const index = entities.indexOf(victim);
-    if (index > -1) {
-        // entities.splice(index, 1); // Deferred to end of frame to prevent iteration crashes
-    }
     if (victim.type === "wall_column" || victim.type === "gatehouse" || victim.type === "tower") {
         updateWallNeighborsAround([{x: victim.x, z: victim.z}]);
     }
@@ -1049,32 +1300,85 @@ function triggerDeath(victim, killer) {
     }
         updateUI();
 }
-// Particles
-function spawnSmoke(x, y, z) {
-    const geo = getSharedGeo('SphereGeometry', 0.2, 4, 4);
-    const mat = new THREE.MeshBasicMaterial({ color: 0xaaaaaa, transparent: true, opacity: 0.8 });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(x + (GameRNG.vfx.next() - 0.5) * 0.2, y, z + (GameRNG.vfx.next() - 0.5) * 0.2);
-    mesh.rotation.set(GameRNG.vfx.next() * Math.PI, GameRNG.vfx.next() * Math.PI, GameRNG.vfx.next() * Math.PI);
-    scene.add(mesh);
-    particleEffects.push({
-        type: "smoke",
-        mesh: mesh,
-        vx: (GameRNG.vfx.next() - 0.5) * 0.5,
-        vz: (GameRNG.vfx.next() - 0.5) * 0.5,
-        life: 2.0 + GameRNG.vfx.next(),
-        maxLife: 3.0
-    });
+// Particles (Pooled InstancedMesh + Cached Floating Text)
+const _MAX_INST_SMOKE = 512;
+const _MAX_INST_BURST = 512;
+let _smokeInstMesh = null;
+let _slashInstMesh = null;
+let _splatInstMesh = null;
+const _smokeActive = [];
+const _slashActive = [];
+const _splatActive = [];
+const _pDummyMat4 = new THREE.Matrix4();
+const _pDummyPos = new THREE.Vector3();
+const _pDummyQuat = new THREE.Quaternion();
+const _pDummyEuler = new THREE.Euler();
+const _pDummyScale = new THREE.Vector3();
+
+window.resetParticlePools = function() {
+    _smokeActive.length = 0;
+    _slashActive.length = 0;
+    _splatActive.length = 0;
+    if (_smokeInstMesh) { _smokeInstMesh.count = 0; _smokeInstMesh.visible = false; }
+    if (_slashInstMesh) { _slashInstMesh.count = 0; _slashInstMesh.visible = false; }
+    if (_splatInstMesh) { _splatInstMesh.count = 0; _splatInstMesh.visible = false; }
+    if (_hbInstMesh) { _hbInstMesh.geometry.instanceCount = 0; _hbInstMesh.visible = false; }
+};
+
+function _ensureParticleInstMeshes() {
+    if (!_smokeInstMesh && typeof scene !== "undefined" && scene) {
+        const sGeo = getSharedGeo('SphereGeometry', 0.2, 4, 4);
+        const sMat = registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0xaaaaaa, transparent: true, opacity: 0.72 }));
+        _smokeInstMesh = new THREE.InstancedMesh(sGeo, sMat, _MAX_INST_SMOKE);
+        _smokeInstMesh.count = 0;
+        _smokeInstMesh.frustumCulled = false;
+        _smokeInstMesh.raycast = typeof _noopRaycast === "function" ? _noopRaycast : function() {};
+        scene.add(_smokeInstMesh);
+    }
+    if (!_slashInstMesh && typeof scene !== "undefined" && scene) {
+        const slGeo = getSharedGeo('BoxGeometry', 0.12, 0.12, 0.12);
+        const slMat = registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0xff0000 }));
+        _slashInstMesh = new THREE.InstancedMesh(slGeo, slMat, _MAX_INST_BURST);
+        _slashInstMesh.count = 0;
+        _slashInstMesh.frustumCulled = false;
+        _slashInstMesh.raycast = typeof _noopRaycast === "function" ? _noopRaycast : function() {};
+        scene.add(_slashInstMesh);
+    }
+    if (!_splatInstMesh && typeof scene !== "undefined" && scene) {
+        const spGeo = getSharedGeo('BoxGeometry', 0.18, 0.18, 0.18);
+        const spMat = registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0x4e342e }));
+        _splatInstMesh = new THREE.InstancedMesh(spGeo, spMat, _MAX_INST_BURST);
+        _splatInstMesh.count = 0;
+        _splatInstMesh.frustumCulled = false;
+        _splatInstMesh.raycast = typeof _noopRaycast === "function" ? _noopRaycast : function() {};
+        scene.add(_splatInstMesh);
+    }
 }
+
+function spawnSmoke(x, y, z) {
+    const px = x + (GameRNG.vfx.next() - 0.5) * 0.2;
+    const pz = z + (GameRNG.vfx.next() - 0.5) * 0.2;
+    const rx = GameRNG.vfx.next() * Math.PI;
+    const ry = GameRNG.vfx.next() * Math.PI;
+    const rz = GameRNG.vfx.next() * Math.PI;
+    const vx = (GameRNG.vfx.next() - 0.5) * 0.5;
+    const vz = (GameRNG.vfx.next() - 0.5) * 0.5;
+    const life = 2.0 + GameRNG.vfx.next();
+    if (_smokeActive.length >= _MAX_INST_SMOKE) _smokeActive.shift();
+    _smokeActive.push({ x: px, y, z: pz, rx, ry, rz, vx, vz, scale: 1.0, life, maxLife: 3.0 });
+}
+
 function spawnAssassinSmoke(unit, x, y, z) {
     if (!unit || !unit.mesh) return;
     const afterimage = unit.mesh.clone();
     
-    const rings = [];
+    const toRemove = [];
     afterimage.traverse(child => {
-        if (child.isMesh && child.geometry && child.geometry.type === 'RingGeometry') rings.push(child);
+        if (child.name === "mountBarGroup" || (child.isMesh && child.geometry && child.geometry.type === 'RingGeometry')) {
+            toRemove.push(child);
+        }
     });
-    rings.forEach(r => {
+    toRemove.forEach(r => {
         if (r.parent) r.parent.remove(r);
     });
 
@@ -1082,12 +1386,13 @@ function spawnAssassinSmoke(unit, x, y, z) {
     afterimage.traverse(child => {
         if (child.isMesh) {
             child.material = blackMat;
+            if (typeof _noopRaycast === "function") child.raycast = _noopRaycast;
         }
     });
     afterimage.position.set(x, y, z);
     scene.add(afterimage);
     particleEffects.push({
-        type: "afterimage", // Uses custom fading logic for group meshes
+        type: "afterimage",
         mesh: afterimage,
         vx: 0,
         vz: 0,
@@ -1095,45 +1400,64 @@ function spawnAssassinSmoke(unit, x, y, z) {
         maxLife: 1.5
     });
 }
+
 window.FLOATING_TEXT_POOL = window.FLOATING_TEXT_POOL || [];
-function spawnFloatingText(text, x, y, z, colorHex) {
-    let sprite, canvas, ctx, texture;
-    if (window.FLOATING_TEXT_POOL.length > 0) {
-        let pooled = window.FLOATING_TEXT_POOL.pop();
-        sprite = pooled.sprite;
-        canvas = pooled.canvas;
-        ctx = pooled.ctx;
-        texture = pooled.texture;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        sprite.visible = true;
-    } else {
-        canvas = document.createElement("canvas");
-        canvas.width = 128;
-        canvas.height = 32;
-        ctx = canvas.getContext("2d");
-        texture = new THREE.CanvasTexture(canvas);
-        const material = new THREE.SpriteMaterial({ map: texture, transparent: true });
-        sprite = new THREE.Sprite(material);
-        scene.add(sprite);
-        sprite.userData = { sprite, canvas, ctx, texture };
-    }
-    
+window.__floatingTextTexCache = window.__floatingTextTexCache || new Map();
+
+function _getCachedFloatingTextTexture(text, colorStr) {
+    const key = text + "|" + colorStr;
+    const cache = window.__floatingTextTexCache;
+    let tex = cache.get(key);
+    if (tex) return tex;
+    const canvas = document.createElement("canvas");
+    canvas.width = 128;
+    canvas.height = 32;
+    const ctx = canvas.getContext("2d");
     ctx.font = "bold 20px Outfit";
-    
+    ctx.fillStyle = colorStr;
+    ctx.strokeStyle = "#000000";
+    ctx.lineWidth = 4;
+    ctx.strokeText(text, 10, 24);
+    ctx.fillText(text, 10, 24);
+    tex = new THREE.CanvasTexture(canvas);
+    if (cache.size >= 512) {
+        const oldestKey = cache.keys().next().value;
+        const oldTex = cache.get(oldestKey);
+        cache.delete(oldestKey);
+        if (oldTex && oldTex.dispose) oldTex.dispose();
+    }
+    cache.set(key, tex);
+    return tex;
+}
+
+function spawnFloatingText(text, x, y, z, colorHex) {
+    if (typeof cameraLookAt !== "undefined") {
+        const zf = (typeof zoomFactor !== "undefined") ? zoomFactor : 1.0;
+        const maxDist = 85 * Math.max(1.0, zf);
+        const dx = x - cameraLookAt.x;
+        const dz = z - cameraLookAt.z;
+        if (dx * dx + dz * dz > maxDist * maxDist) return;
+    }
     let colorStr = "#ffffff";
     if (typeof colorHex === "number") {
         colorStr = "#" + colorHex.toString(16).padStart(6, '0');
     } else if (typeof colorHex === "string") {
         colorStr = colorHex;
     }
-    
-    ctx.fillStyle = colorStr;
-    ctx.strokeStyle = "#000000";
-    ctx.lineWidth = 4;
-    ctx.strokeText(text, 10, 24);
-    ctx.fillText(text, 10, 24);
-    texture.needsUpdate = true;
-    
+    const texture = _getCachedFloatingTextTexture(String(text), colorStr);
+    let sprite;
+    if (window.FLOATING_TEXT_POOL.length > 0) {
+        const pooled = window.FLOATING_TEXT_POOL.pop();
+        sprite = pooled.sprite;
+        sprite.material.map = texture;
+        sprite.material.opacity = 1.0;
+        sprite.visible = true;
+    } else {
+        const material = new THREE.SpriteMaterial({ map: texture, transparent: true });
+        sprite = new THREE.Sprite(material);
+        scene.add(sprite);
+        setMeshUserDataRef(sprite, "floatPool", { sprite });
+    }
     sprite.position.set(x, y, z);
     sprite.scale.set(2, 0.5, 1);
     
@@ -1148,60 +1472,43 @@ function spawnFloatingText(text, x, y, z, colorHex) {
         isFloatingText: true
     });
 }
+
 function spawnSlashEffect(x, y, z) {
-    const geometry = new THREE.BoxGeometry(0.12, 0.12, 0.12);
-    const material = new THREE.MeshBasicMaterial({ color: 0xff0000 });
     const count = 6;
-    const parts = [];
     for (let i = 0; i < count; i++) {
-        const mesh = new THREE.Mesh(geometry, material);
-        mesh.position.set(x, y, z);
-        scene.add(mesh);
-        parts.push({
-            mesh: mesh,
-            vx: (GameRNG.vfx.next() - 0.5) * 4.0,
-            vy: (GameRNG.vfx.next()) * 5.0,
-            vz: (GameRNG.vfx.next() - 0.5) * 4.0
-        });
+        const vx = (GameRNG.vfx.next() - 0.5) * 4.0;
+        const vy = (GameRNG.vfx.next()) * 5.0;
+        const vz = (GameRNG.vfx.next() - 0.5) * 4.0;
+        if (_slashActive.length >= _MAX_INST_BURST) _slashActive.shift();
+        _slashActive.push({ x, y, z, vx, vy, vz, life: 0.4, maxLife: 0.4 });
     }
-    particleEffects.push({
-        type: "burst",
-        parts: parts,
-        life: 0.4,
-        maxLife: 0.4
-    });
 }
+
 function spawnDeathSplatter(x, y, z, radius) {
-    const geometry = new THREE.BoxGeometry(0.18, 0.18, 0.18);
-    const material = new THREE.MeshBasicMaterial({ color: 0x4e342e });
     const count = 10;
-    const parts = [];
     for (let i = 0; i < count; i++) {
-        const mesh = new THREE.Mesh(geometry, material);
-        mesh.position.set(x + (GameRNG.vfx.next() - 0.5) * radius, y + 0.3, z + (GameRNG.vfx.next() - 0.5) * radius);
-        scene.add(mesh);
-        parts.push({
-            mesh: mesh,
-            vx: (GameRNG.vfx.next() - 0.5) * 3,
-            vy: 2 + GameRNG.vfx.next() * 4,
-            vz: (GameRNG.vfx.next() - 0.5) * 3
-        });
+        const px = x + (GameRNG.vfx.next() - 0.5) * radius;
+        const py = y + 0.3;
+        const pz = z + (GameRNG.vfx.next() - 0.5) * radius;
+        const vx = (GameRNG.vfx.next() - 0.5) * 3;
+        const vy = 2 + GameRNG.vfx.next() * 4;
+        const vz = (GameRNG.vfx.next() - 0.5) * 3;
+        if (_splatActive.length >= _MAX_INST_BURST) _splatActive.shift();
+        _splatActive.push({ x: px, y: py, z: pz, vx, vy, vz, life: 0.8, maxLife: 0.8 });
     }
-    particleEffects.push({
-        type: "burst",
-        parts: parts,
-        life: 0.8,
-        maxLife: 0.8
-    });
 }
+
 function updateParticles(deltaTime) {
+    _ensureParticleInstMeshes();
     for (let i = particleEffects.length - 1; i >= 0; i--) {
         const p = particleEffects[i];
         p.life -= deltaTime;
         if (p.life <= 0) {
             if (p.isFloatingText) {
                 p.mesh.visible = false;
-                window.FLOATING_TEXT_POOL.push(p.mesh.userData);
+                if (p.mesh.userData && p.mesh.userData.floatPool) {
+                    window.FLOATING_TEXT_POOL.push(p.mesh.userData.floatPool);
+                }
             } else if (p.type === "float" || p.type === "smoke" || p.type === "afterimage") {
                 scene.remove(p.mesh);
                 disposeHierarchy(p.mesh);
@@ -1222,30 +1529,82 @@ function updateParticles(deltaTime) {
                         child.material.opacity = opacity;
                     }
                 });
-            } else if (p.type === "smoke") {
-                p.mesh.position.y += deltaTime * 2.0;
-                p.mesh.position.x += p.vx * deltaTime;
-                p.mesh.position.z += p.vz * deltaTime;
-                p.mesh.scale.addScalar(deltaTime * 1.5);
-                p.mesh.rotation.y += deltaTime;
-                p.mesh.rotation.x += deltaTime * 0.5;
-                p.mesh.material.opacity = (p.life / p.maxLife) * 0.8;
-            } else if (p.type === "burst") {
-                p.parts.forEach(part => {
-                    part.mesh.position.x += part.vx * deltaTime;
-                    part.mesh.position.y += part.vy * deltaTime;
-                    part.mesh.position.z += part.vz * deltaTime;
-                    part.vy -= 9.8 * deltaTime;
-                    const floor = getTerrainHeight(part.mesh.position.x, part.mesh.position.z);
-                    if (part.mesh.position.y < floor) {
-                        part.mesh.position.y = floor;
-                        part.vx *= 0.5;
-                        part.vz *= 0.5;
-                    }
-                });
             }
         }
     }
+
+    if (_smokeInstMesh) {
+        for (let i = _smokeActive.length - 1; i >= 0; i--) {
+            const p = _smokeActive[i];
+            p.life -= deltaTime;
+            if (p.life <= 0) {
+                _smokeActive[i] = _smokeActive[_smokeActive.length - 1];
+                _smokeActive.pop();
+            } else {
+                p.y += deltaTime * 2.0;
+                p.x += p.vx * deltaTime;
+                p.z += p.vz * deltaTime;
+                p.scale += deltaTime * 1.5;
+                p.ry += deltaTime;
+                p.rx += deltaTime * 0.5;
+            }
+        }
+        const n = _smokeActive.length;
+        _smokeInstMesh.count = n;
+        _smokeInstMesh.visible = n > 0;
+        if (n > 0) {
+            for (let i = 0; i < n; i++) {
+                const p = _smokeActive[i];
+                const fadeScale = p.scale * Math.max(0.15, p.life / p.maxLife);
+                _pDummyPos.set(p.x, p.y, p.z);
+                _pDummyEuler.set(p.rx, p.ry, p.rz);
+                _pDummyQuat.setFromEuler(_pDummyEuler);
+                _pDummyScale.set(fadeScale, fadeScale, fadeScale);
+                _pDummyMat4.compose(_pDummyPos, _pDummyQuat, _pDummyScale);
+                _smokeInstMesh.setMatrixAt(i, _pDummyMat4);
+            }
+            _smokeInstMesh.instanceMatrix.needsUpdate = true;
+        }
+    }
+
+    const updateBurstList = (list, instMesh) => {
+        if (!instMesh) return;
+        for (let i = list.length - 1; i >= 0; i--) {
+            const p = list[i];
+            p.life -= deltaTime;
+            if (p.life <= 0) {
+                list[i] = list[list.length - 1];
+                list.pop();
+            } else {
+                p.x += p.vx * deltaTime;
+                p.y += p.vy * deltaTime;
+                p.z += p.vz * deltaTime;
+                p.vy -= 9.8 * deltaTime;
+                const floor = getTerrainHeight(p.x, p.z);
+                if (p.y < floor) {
+                    p.y = floor;
+                    p.vx *= 0.5;
+                    p.vz *= 0.5;
+                }
+            }
+        }
+        const n = list.length;
+        instMesh.count = n;
+        instMesh.visible = n > 0;
+        if (n > 0) {
+            _pDummyQuat.set(0, 0, 0, 1);
+            _pDummyScale.set(1, 1, 1);
+            for (let i = 0; i < n; i++) {
+                const p = list[i];
+                _pDummyPos.set(p.x, p.y, p.z);
+                _pDummyMat4.compose(_pDummyPos, _pDummyQuat, _pDummyScale);
+                instMesh.setMatrixAt(i, _pDummyMat4);
+            }
+            instMesh.instanceMatrix.needsUpdate = true;
+        }
+    };
+    updateBurstList(_slashActive, _slashInstMesh);
+    updateBurstList(_splatActive, _splatInstMesh);
 }
 window.currentMarketTab = "resources";
 window.setMarketTab = function(tab) {
@@ -1345,7 +1704,7 @@ window.handleAutoTrade = function(faction) {
         if (!s.autoBuy && !s.autoSell) continue;
         
         let available = 0;
-        const isRaw = ["food", "wood", "iron", "stone", "premium_food", "brew", "furniture", "gem"].includes(res);
+        const isRaw = ["food", "wood", "iron", "stone", "premium_food", "brew", "furniture", "gem", "fine_wares"].includes(res);
         if (isRaw) {
             available = fRes[res] || 0;
         } else {
@@ -1384,6 +1743,7 @@ window.tradeMarket = function(event, item, action, overrideMultiplier = null, fa
         "brew": { buy: 6, sell: 3 },
         "furniture": { buy: 12, sell: 6 },
         "gem": { buy: 240, sell: 120 },
+        "fine_wares": { buy: 18, sell: 9 },
         "wood": { buy: 2, sell: 1 },
         "iron": { buy: 6, sell: 3 },
         "stone": { buy: 4, sell: 2 },
@@ -1408,7 +1768,7 @@ window.tradeMarket = function(event, item, action, overrideMultiplier = null, fa
     if (multiplier === null) {
         multiplier = (event && event.altKey) ? 50 : ((event && event.shiftKey) ? 10 : 1);
     }
-    const isRaw = ["food", "wood", "iron", "stone", "premium_food", "brew", "furniture", "gem"].includes(item);
+    const isRaw = ["food", "wood", "iron", "stone", "premium_food", "brew", "furniture", "gem", "fine_wares"].includes(item);
     if (action === "buy") {
         let maxAffordable = Math.floor(fRes.gold / price.buy);
         let toBuy = Math.min(multiplier, maxAffordable);
@@ -1421,15 +1781,24 @@ window.tradeMarket = function(event, item, action, overrideMultiplier = null, fa
                 let b = entities.find(e => e.type === targetType && e.faction === ownerFac && e.state !== "dead" && !e.isPlanned);
                 if (!b) {
                     fRes.gold += toBuy * price.buy; // Refund
-                    if (shouldLog) showStatusLog("Need a " + (targetType === "stables" ? "Stables" : "Barracks") + " to store " + item);
+                    if (shouldLog) {
+                        showStatusLog("Need a " + (targetType === "stables" ? "Stables" : "Barracks") + " to store " + item);
+                        if (typeof playSfx === "function") playSfx("ui_error");
+                    }
                     return;
                 }
                 b.inventory[item] = (b.inventory[item] || 0) + toBuy;
             }
-            if (shouldLog) showStatusLog(`Bought ${toBuy} ${item} for ${toBuy * price.buy}g`);
+            if (shouldLog) {
+                showStatusLog(`Bought ${toBuy} ${item} for ${toBuy * price.buy}g`);
+                if (typeof playSfx === "function") playSfx("coin");
+            }
             if (ownerFac === localFaction) updateUI();
         } else {
-            if (shouldLog) showStatusLog("Not enough gold to buy " + item);
+            if (shouldLog) {
+                showStatusLog("Not enough gold to buy " + item);
+                if (typeof playSfx === "function") playSfx("ui_error");
+            }
         }
     } else if (action === "sell") {
         let available = 0;
@@ -1459,10 +1828,16 @@ window.tradeMarket = function(event, item, action, overrideMultiplier = null, fa
                 });
             }
             fRes.gold += toSell * price.sell;
-            if (shouldLog) showStatusLog(`Sold ${toSell} ${item} for ${toSell * price.sell}g`);
+            if (shouldLog) {
+                showStatusLog(`Sold ${toSell} ${item} for ${toSell * price.sell}g`);
+                if (typeof playSfx === "function") playSfx("coin");
+            }
             if (ownerFac === localFaction) updateUI();
         } else {
-            if (shouldLog) showStatusLog("Not enough " + item + " to sell");
+            if (shouldLog) {
+                showStatusLog("Not enough " + item + " to sell");
+                if (typeof playSfx === "function") playSfx("ui_error");
+            }
         }
     }
 };

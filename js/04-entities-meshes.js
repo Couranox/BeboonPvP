@@ -1,5 +1,33 @@
 // --- ENTITY CREATION ---
-function createEntity(type, faction, x, z, isPlanned = false, homeBuilding = null) {
+function finalizeEntityMesh(entity) {
+    if (!entity) return;
+    if (entity.mesh) {
+        if (entity.selectionRing) entity.mesh.remove(entity.selectionRing);
+        scene.remove(entity.mesh);
+        disposeHierarchy(entity.mesh);
+    }
+    const mesh = buildEntityMesh(entity);
+    if (entity.isPlanned) {
+        mesh.traverse(child => {
+            if (child.isMesh && child.material) {
+                child.material = child.material.clone();
+                child.material.transparent = true;
+                child.material.opacity = 0.4;
+            }
+        });
+    }
+    mesh.position.set(entity.x, entity.y, entity.z);
+    if (entity.rotationY) mesh.rotation.y = entity.rotationY;
+    scene.add(mesh);
+    entity.mesh = mesh;
+    if (entity.selectionRing) entity.mesh.add(entity.selectionRing);
+    if (!entity.isPlanned) {
+        entity._staticQueued = false;
+        enqueuePendingStaticEntity(entity);
+    }
+}
+
+function createEntity(type, faction, x, z, isPlanned = false, homeBuilding = null, options = null) {
     if (BUILDING_TYPES[type] && type !== "gatehouse" && type !== "wall_column" && type !== "wall_ramp") {
         const config = BUILDING_TYPES[type];
         const w = config.dimX !== undefined ? config.dimX : (config.radius || 0.5) * 2;
@@ -23,6 +51,9 @@ function createEntity(type, faction, x, z, isPlanned = false, homeBuilding = nul
         x: x,
         z: z,
         y: y,
+        prevX: x,
+        prevY: y,
+        prevZ: z,
         radius: base.radius,
         height: base.height,
         health: isPlanned ? 1 : base.maxHp,
@@ -43,6 +74,8 @@ function createEntity(type, faction, x, z, isPlanned = false, homeBuilding = nul
         targetEntity: null,
         state: "idle", // idle, wander, moving, training, attacking, fightmove, dead
         isSimHidden: false,
+        rotationY: 0,
+        prevRotY: 0,
         savedFightMoveDest: null, // backup coordinate for fightmove commands
         isAggro: (type === "peasant" || type === "logistics_wagon" || type === "king" || type.startsWith("siege_")) ? false : true,
         // Wander AI state (peasants)
@@ -94,37 +127,26 @@ function createEntity(type, faction, x, z, isPlanned = false, homeBuilding = nul
         entity.inventory = { gold: 0, iron: 0, stone: 0 };
         entity.miners = [];
     }
-    // Build the visual model
-    let mesh = buildEntityMesh(entity);
-    if (isPlanned) {
-        mesh.traverse(child => {
-            if (child.isMesh && child.material) {
-                child.material = child.material.clone();
-                child.material.transparent = true;
-                child.material.opacity = 0.4;
-            }
-        });
+    const skipInitialMesh = !!(options && options.skipInitialMesh);
+    if (!skipInitialMesh) {
+        finalizeEntityMesh(entity);
     }
-    mesh.position.set(x, y, z);
-    scene.add(mesh);
-    entity.mesh = mesh;
-    // Add selection ring (hidden by default)
-    const ringGeo = new THREE.RingGeometry(entity.radius * 1.25, entity.radius * 1.35, 16);
-    ringGeo.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({
-        color: faction === localFaction ? 0x00ff00 : 0xff0000,
-        side: THREE.DoubleSide,
-        visible: false
-    });
-    entity.selectionRing = new THREE.Mesh(ringGeo, ringMat);
-    entity.selectionRing.position.y = 0.05;
-    entity.mesh.add(entity.selectionRing);
     if (type === "farm") {
         entity.isFertile = !!isBuildingOnResource(x, z, entity.radius || 1.5, "fertile");
     }
     entities.push(entity);
+    entityById.set(entity.id, entity);
+    if (typeof window.registerEntityInGameStateCache === "function") {
+        window.registerEntityInGameStateCache(entity);
+    }
+    if (isPlanned && typeof window.invalidatePlannedWallsCache === "function") {
+        window.invalidatePlannedWallsCache(faction);
+    }
     if (entity.baseSpeed === 0 || entity.type === "wall_column" || entity.type === "gatehouse" || entity.type === "wall_ramp" || entity.type === "tower" || entity.type === "tower_tile") {
         buildingGridDirty = true;
+    }
+    if (!isPlanned && entity.baseSpeed === 0 && entity.type !== "projectile" && entity.type !== "tower_tile") {
+        window.minimapBgDirty = true;
     }
     if (homeBuilding && type === "peasant") {
         homeBuilding.spawnedPeasants.push(entity);
@@ -132,29 +154,31 @@ function createEntity(type, faction, x, z, isPlanned = false, homeBuilding = nul
     return entity;
 }
 // --- MESH GENERATION (PROCEDURAL & DETAILED) ---
-function buildWagonMesh(hasCargo, faction) {
+function buildWagonMesh(hasCargo, faction, unit = null) {
     const group = new THREE.Group();
     group.name = "movingWagon";
+    if (unit) setMeshUserDataRef(group, "entity", unit);
+    setMeshUserDataRef(group, "_animRefs", {});
     const teamColor = faction === "red" ? 0xd32f2f : 0x1976d2;
     // Wagon
-    const wagonGeo = new THREE.BoxGeometry(2.0, 0.8, 1.2);
-    const wagon = new THREE.Mesh(wagonGeo, new THREE.MeshStandardMaterial({ color: 0x8d6e63 }));
+    const wagonGeo = getSharedGeo('BoxGeometry', 2.0, 0.8, 1.2);
+    const wagon = new THREE.Mesh(wagonGeo, getSharedMaterial(0x8d6e63));
     wagon.position.set(0, 0.4, 0);
     group.add(wagon);
     // Horse
-    const horseGeo = new THREE.BoxGeometry(0.8, 1.2, 1.6);
-    const horse = new THREE.Mesh(horseGeo, new THREE.MeshStandardMaterial({ color: 0x4e342e }));
+    const horseGeo = getSharedGeo('BoxGeometry', 0.8, 1.2, 1.6);
+    const horse = new THREE.Mesh(horseGeo, getSharedMaterial(0x4e342e));
     horse.position.set(0, 0.6, 1.4);
     group.add(horse);
     // Team Flag
-    const flagGeo = new THREE.BoxGeometry(0.1, 0.6, 0.4);
-    const flag = new THREE.Mesh(flagGeo, new THREE.MeshStandardMaterial({ color: teamColor }));
+    const flagGeo = getSharedGeo('BoxGeometry', 0.1, 0.6, 0.4);
+    const flag = new THREE.Mesh(flagGeo, getSharedMaterial(teamColor));
     flag.position.set(0, 1.1, 0.6);
     group.add(flag);
     if (hasCargo) {
         // Cargo Boxes
-        const crateGeo = new THREE.BoxGeometry(0.6, 0.6, 0.6);
-        const crateMat = new THREE.MeshStandardMaterial({ color: 0x5d4037 });
+        const crateGeo = getSharedGeo('BoxGeometry', 0.6, 0.6, 0.6);
+        const crateMat = getSharedMaterial(0x5d4037);
         const crate1 = new THREE.Mesh(crateGeo, crateMat);
         crate1.position.set(-0.4, 1.1, -0.2);
         group.add(crate1);
@@ -193,6 +217,7 @@ function revertWagonToPeasant(unit) {
     }
     updateUI();
 }
+function _noopRaycast() {}
 function createCosmeticWedge(pA, pB, pC, entity, h, mat) {
     const cp = (pB.x - pA.x) * (pC.z - pA.z) - (pB.z - pA.z) * (pC.x - pA.x);
     if (cp < 0) {
@@ -224,6 +249,7 @@ function createCosmeticWedge(pA, pB, pC, entity, h, mat) {
     geo.computeVertexNormals();
     const mesh = new THREE.Mesh(geo, mat);
     mesh.isCosmetic = true;
+    mesh.raycast = _noopRaycast;
     mesh.castShadow = !entity.isPlanned;
     mesh.receiveShadow = !entity.isPlanned;
     return mesh;
@@ -232,8 +258,8 @@ function updateWallNeighborsAround(pts) {
     const wallsToUpdate = new Set();
     const isWallType = (en) => (en.type === "wall_column" || en.type === "gatehouse" || en.type === "tower") && en.state !== "dead";
     pts.forEach(p => {
-        const cx = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((p.x + 150) / SPATIAL_CELL_SIZE)));
-        const cz = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((p.z + 150) / SPATIAL_CELL_SIZE)));
+        const cx = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((p.x + MAP_HALF_W) / SPATIAL_CELL_SIZE)));
+        const cz = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((p.z + MAP_HALF_H) / SPATIAL_CELL_SIZE)));
         for (let dx = -1; dx <= 1; dx++) {
             for (let dz = -1; dz <= 1; dz++) {
                 const cellX = cx + dx;
@@ -275,7 +301,7 @@ function makeMaterialUnique(c) {
 function getSharedGeo(type, ...args) {
     const key = type + "_" + args.join("_");
     if (!sharedGeometries[key]) {
-        sharedGeometries[key] = new THREE[type](...args);
+        sharedGeometries[key] = registerSharedGpuResource(new THREE[type](...args));
     }
     return sharedGeometries[key];
 }
@@ -287,43 +313,129 @@ function getSharedMaterial(color, options = {}) {
     if (options.flatShading !== undefined) key += "_f" + options.flatShading;
     if (options.transparent !== undefined) key += "_t" + options.transparent;
     if (options.opacity !== undefined) key += "_o" + options.opacity;
+    if (options.side !== undefined) key += "_s" + options.side;
     
     if (!sharedMaterials[key]) {
-        sharedMaterials[key] = new THREE.MeshStandardMaterial({ color: color, ...options });
+        sharedMaterials[key] = registerSharedGpuResource(new THREE.MeshStandardMaterial({ color: color, ...options }));
     }
     return sharedMaterials[key];
+}
+
+const _sharedVertexColorMaterials = {};
+const _mergedMeshGeoCache = {};
+const _mergedWeaponGeoCache = {};
+
+function getSharedVertexColorMaterial(options = {}) {
+    let key = "vc";
+    if (options.roughness !== undefined) key += "_r" + options.roughness;
+    if (options.metalness !== undefined) key += "_m" + options.metalness;
+    if (options.flatShading !== undefined) key += "_f" + options.flatShading;
+    if (!_sharedVertexColorMaterials[key]) {
+        _sharedVertexColorMaterials[key] = registerSharedGpuResource(
+            new THREE.MeshStandardMaterial(Object.assign({ vertexColors: true }, options))
+        );
+    }
+    return _sharedVertexColorMaterials[key];
+}
+
+let _sharedWallCrenSlopeGeo = null;
+function _getSharedWallCrenSlopeGeo() {
+    if (!_sharedWallCrenSlopeGeo) {
+        const crenSlope = new THREE.BoxGeometry(1.0, 0.5, 1.0);
+        const pos = crenSlope.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+            if (pos.getY(i) > 0) {
+                pos.setX(i, pos.getX(i) * 0.5);
+                pos.setZ(i, pos.getZ(i) * 0.5);
+            }
+        }
+        crenSlope.computeVertexNormals();
+        _sharedWallCrenSlopeGeo = registerSharedGpuResource(crenSlope);
+    }
+    return _sharedWallCrenSlopeGeo;
+}
+
+const _workshopSignMaterials = {};
+function _getSharedWorkshopSignMaterial(typeKey, emoji) {
+    if (_workshopSignMaterials[typeKey]) return _workshopSignMaterials[typeKey];
+    const canvas = document.createElement("canvas");
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext("2d");
+    const wallColor = BUILDING_TYPES[typeKey].color.toString(16).padStart(6, '0');
+    ctx.fillStyle = "#" + wallColor;
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.strokeStyle = "#3e2723";
+    ctx.lineWidth = 16;
+    ctx.strokeRect(0, 0, 128, 128);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "80px 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(emoji, 64, 72);
+    const tex = registerSharedGpuResource(new THREE.CanvasTexture(canvas));
+    const mat = registerSharedGpuResource(new THREE.MeshStandardMaterial({ map: tex }));
+    _workshopSignMaterials[typeKey] = mat;
+    return mat;
+}
+
+const _doppelsoldnerBodyMaterials = {};
+function _getSharedDoppelsoldnerMaterial(faction) {
+    const key = faction === "red" ? "red" : "blue";
+    if (_doppelsoldnerBodyMaterials[key]) return _doppelsoldnerBodyMaterials[key];
+    const bodyCanvas = document.createElement("canvas");
+    bodyCanvas.width = 64; bodyCanvas.height = 64;
+    const bctx = bodyCanvas.getContext("2d");
+    const teamHex = key === "red" ? "#d32f2f" : "#1976d2";
+    bctx.fillStyle = "#ffd700";
+    bctx.fillRect(0, 0, 64, 64);
+    bctx.fillStyle = teamHex;
+    bctx.fillRect(0, 0, 32, 32);
+    bctx.fillRect(32, 32, 32, 32);
+    const bodyTex = registerSharedGpuResource(new THREE.CanvasTexture(bodyCanvas));
+    bodyTex.magFilter = THREE.NearestFilter;
+    const mat = registerSharedGpuResource(new THREE.MeshStandardMaterial({ map: bodyTex }));
+    _doppelsoldnerBodyMaterials[key] = mat;
+    return mat;
 }
 
 function buildEntityMesh(entity) {
     const group = new THREE.Group();
     if (entity.type === "tower_tile") {
         const h = entity.height || (entity.dimY || 1);
-        const hitMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
-        const hitBox = new THREE.Mesh(getSharedGeo('BoxGeometry', 1, h, 1), hitMat);
+        const hitBox = new THREE.Mesh(getSharedGeo('BoxGeometry', 1, h, 1), getSharedHiddenHitboxMaterial());
         hitBox.position.y = h / 2;
         group.add(hitBox);
         return group;
     }
     const teamColor = entity.faction === "red" ? 0xd32f2f : 0x1976d2;
     if (entity.type === "keep") {
-        const bodyGeo = getSharedGeo('CylinderGeometry', 2.4, 2.8, 6.0, 8);
-        const bodyMat = getSharedMaterial(0x757575, {roughness: 0.8, flatShading: true});
-        const body = new THREE.Mesh(bodyGeo, bodyMat);
-        body.position.y = 3.0;
-        body.castShadow = true;
-        body.receiveShadow = true;
-        group.add(body);
-        // Battlements
-        const battMat = getSharedMaterial(0x616161 );
-        for (let i = 0; i < 8; i++) {
-            const angle = (i / 8) * Math.PI * 2;
-            const b = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.8, 0.6, 0.8), battMat);
-            b.position.set(Math.cos(angle) * 2.4, 6.1, Math.sin(angle) * 2.4);
-            b.rotation.y = -angle;
-            b.castShadow = true;
-            group.add(b);
+        if (!_mergedMeshGeoCache["keep_static"]) {
+            const doorArchMat = new THREE.Matrix4()
+                .makeTranslation(2.4, 0, 0)
+                .multiply(new THREE.Matrix4().makeRotationY(Math.PI / 2));
+            const keepParts = [
+                { geometry: getSharedGeo('CylinderGeometry', 2.4, 2.8, 6.0, 8), position: [0, 3.0, 0], color: 0x757575 },
+                { geometry: getSharedGeo('BoxGeometry', 0.4, 2.2, 0.5), matrix: doorArchMat.clone().multiply(new THREE.Matrix4().makeTranslation(0.9, 1.1, 0)), color: 0x424242 },
+                { geometry: getSharedGeo('BoxGeometry', 0.4, 2.2, 0.5), matrix: doorArchMat.clone().multiply(new THREE.Matrix4().makeTranslation(-0.9, 1.1, 0)), color: 0x424242 },
+                { geometry: getSharedGeo('BoxGeometry', 2.2, 0.5, 0.5), matrix: doorArchMat.clone().multiply(new THREE.Matrix4().makeTranslation(0, 2.45, 0)), color: 0x424242 },
+                { geometry: getSharedGeo('CylinderGeometry', 0.06, 0.06, 4.0, 4), position: [0, 8.0, 0], color: 0x3e2723 }
+            ];
+            for (let i = 0; i < 8; i++) {
+                const angle = (i / 8) * Math.PI * 2;
+                keepParts.push({
+                    geometry: getSharedGeo('BoxGeometry', 0.8, 0.6, 0.8),
+                    position: [Math.cos(angle) * 2.4, 6.1, Math.sin(angle) * 2.4],
+                    rotation: [0, -angle, 0],
+                    color: 0x616161
+                });
+            }
+            _mergedMeshGeoCache["keep_static"] = mergeStaticGeometries(keepParts);
         }
-        // Archway and Portcullis
+        const keepBody = new THREE.Mesh(_mergedMeshGeoCache["keep_static"], getSharedVertexColorMaterial({ roughness: 0.8, flatShading: true }));
+        keepBody.castShadow = true;
+        keepBody.receiveShadow = true;
+        group.add(keepBody);
         const doorArchGroup = new THREE.Group();
         doorArchGroup.position.set(2.4, 0, 0);
         doorArchGroup.rotation.y = Math.PI / 2;
@@ -333,20 +445,6 @@ function buildEntityMesh(entity) {
         portcullis.position.set(0, 1.0, 0);
         portcullis.name = "gatehouseDoor";
         doorArchGroup.add(portcullis);
-        const archMat = getSharedMaterial(0x424242, {roughness: 0.8});
-        const p1 = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.4, 2.2, 0.5), archMat);
-        p1.position.set(0.9, 1.1, 0);
-        doorArchGroup.add(p1);
-        const p2 = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.4, 2.2, 0.5), archMat);
-        p2.position.set(-0.9, 1.1, 0);
-        doorArchGroup.add(p2);
-        const p3 = new THREE.Mesh(getSharedGeo('BoxGeometry', 2.2, 0.5, 0.5), archMat);
-        p3.position.set(0, 2.45, 0);
-        doorArchGroup.add(p3);
-        // Large Banner
-        const pole = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.06, 0.06, 4.0, 4), getSharedMaterial(0x3e2723 ));
-        pole.position.set(0, 8.0, 0);
-        group.add(pole);
         const flag = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.05, 1.0, 1.8), getSharedMaterial(teamColor ));
         flag.position.set(0, 9.5, 0.9);
         group.add(flag);
@@ -403,24 +501,23 @@ function buildEntityMesh(entity) {
         emblem.rotation.x = Math.PI / 2;
         group.add(emblem);
     } else if (entity.type === "farm") {
-        // Red/Blue crop fences, centered patch
-        const soil = new THREE.Mesh(getSharedGeo('BoxGeometry', 4.0, 0.15, 4.0), getSharedMaterial(0x3e2723, {roughness: 0.9}));
-        soil.position.y = 0.08;
-        soil.receiveShadow = true;
-        group.add(soil);
-        // Small scarecrow or flag
-        const post = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.04, 0.04, 1.5, 4), getSharedMaterial(0x5d4037 ));
-        post.position.set(0, 0.75, 0);
-        group.add(post);
-        const cropMat = getSharedMaterial(0x4caf50 );
-        for (let i = -1; i <= 1; i++) {
-            for (let j = -1; j <= 1; j++) {
-                if (i === 0 && j === 0) continue;
-                const crop = new THREE.Mesh(getSharedGeo('ConeGeometry', 0.2, 0.5, 4), cropMat);
-                crop.position.set(i * 0.9, 0.35, j * 0.9);
-                group.add(crop);
+        if (!_mergedMeshGeoCache["farm_static"]) {
+            const farmParts = [
+                { geometry: getSharedGeo('BoxGeometry', 4.0, 0.15, 4.0), position: [0, 0.08, 0], color: 0x3e2723 },
+                { geometry: getSharedGeo('CylinderGeometry', 0.04, 0.04, 1.5, 4), position: [0, 0.75, 0], color: 0x5d4037 }
+            ];
+            const cropGeo = getSharedGeo('ConeGeometry', 0.2, 0.5, 4);
+            for (let i = -1; i <= 1; i++) {
+                for (let j = -1; j <= 1; j++) {
+                    if (i === 0 && j === 0) continue;
+                    farmParts.push({ geometry: cropGeo, position: [i * 0.9, 0.35, j * 0.9], color: 0x4caf50 });
+                }
             }
+            _mergedMeshGeoCache["farm_static"] = mergeStaticGeometries(farmParts);
         }
+        const farmMesh = new THREE.Mesh(_mergedMeshGeoCache["farm_static"], getSharedVertexColorMaterial({ roughness: 0.9 }));
+        farmMesh.receiveShadow = true;
+        group.add(farmMesh);
     } else if (entity.type === "woodcutter") {
         // Wooden cabin with tree stumps
         const cabin = new THREE.Mesh(getSharedGeo('BoxGeometry', 3.0, 1.6, 3.0), getSharedMaterial(0x8d6e63, {roughness: 0.95}));
@@ -600,35 +697,70 @@ function buildEntityMesh(entity) {
             geo.computeVertexNormals();
         }
         let mat;
+        let mesh;
+        const canMergeWallCol = !entity.isPlanned && !entity.isRamp && !isDamaged && actualH > 0.11 && (entity.isOuterWall || entity.isCrenulated);
         if (entity.isPlanned) {
             mat = new THREE.MeshBasicMaterial({ color: 0x00ff00, transparent: true, opacity: 0.4 });
         } else {
             const matColor = entity.material === "wood" ? 0x8d6e63 : 0x9e9e9e;
             mat = getSharedMaterial(matColor, {roughness: 0.9, flatShading: true});
         }
-        const mesh = new THREE.Mesh(geo, mat);
-        if (entity.isOuterWall) {
-            const crenMat = getSharedMaterial(entity.material === "wood" ? 0x8d6e63 : 0x9e9e9e, {roughness: 0.9, flatShading: true});
-            for (let cx = -0.3; cx <= 0.3; cx += 0.6) {
-                for (let cz = -0.3; cz <= 0.3; cz += 0.6) {
-                    const cMesh = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.4, 0.4, 0.4), crenMat);
-                    cMesh.position.set(cx, (baseH / 2) + 0.2, cz);
-                    mesh.add(cMesh);
+        if (canMergeWallCol) {
+            const wallKey = `wall_${baseH}_${entity.material}_${!!entity.isOuterWall}_${!!entity.isCrenulated}`;
+            const matColor = entity.material === "wood" ? 0x8d6e63 : 0x9e9e9e;
+            if (!_mergedMeshGeoCache[wallKey]) {
+                const wParts = [
+                    { geometry: geo, position: [0, actualH / 2, 0], color: matColor }
+                ];
+                if (entity.isOuterWall) {
+                    const cGeo = getSharedGeo('BoxGeometry', 0.4, 0.4, 0.4);
+                    for (let cx = -0.3; cx <= 0.3; cx += 0.6) {
+                        for (let cz = -0.3; cz <= 0.3; cz += 0.6) {
+                            wParts.push({ geometry: cGeo, position: [cx, (actualH / 2) + (baseH / 2) + 0.2, cz], color: matColor });
+                        }
+                    }
+                }
+                if (entity.isCrenulated) {
+                    wParts.push({ geometry: _getSharedWallCrenSlopeGeo(), position: [0, actualH + 0.25, 0], color: matColor });
+                    wParts.push({ geometry: getSharedGeo('BoxGeometry', 0.5, 1.0, 0.5), position: [0, actualH + 0.5, 0], color: matColor });
+                }
+                _mergedMeshGeoCache[wallKey] = mergeStaticGeometries(wParts);
+            }
+            mesh = new THREE.Mesh(_mergedMeshGeoCache[wallKey], getSharedVertexColorMaterial({ roughness: 0.9, flatShading: true }));
+            mesh.position.y = 0;
+        } else {
+            mesh = new THREE.Mesh(geo, mat);
+            if (entity.isOuterWall) {
+                const crenMat = getSharedMaterial(entity.material === "wood" ? 0x8d6e63 : 0x9e9e9e, {roughness: 0.9, flatShading: true});
+                for (let cx = -0.3; cx <= 0.3; cx += 0.6) {
+                    for (let cz = -0.3; cz <= 0.3; cz += 0.6) {
+                        const cMesh = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.4, 0.4, 0.4), crenMat);
+                        cMesh.position.set(cx, (baseH / 2) + 0.2, cz);
+                        mesh.add(cMesh);
+                    }
                 }
             }
+            if (actualH <= 0.11) mesh.position.y = 0;
+            else mesh.position.y = actualH / 2;
         }
-        if (actualH <= 0.11) mesh.position.y = 0;
-        else mesh.position.y = actualH / 2;
         mesh.castShadow = !entity.isPlanned;
         mesh.receiveShadow = !entity.isPlanned;
         group.add(mesh);
         
         if (!entity.isPlanned && actualH > 0 && !isDamaged) {
+            if (buildingGridDirty) rebuildBuildingGrid();
             const isWall = (e) => (e.type === "wall_column" || e.type === "gatehouse" || e.type === "tower") && e.faction === entity.faction && !e.isPlanned && e.state !== "dead";
-            const getWallAt = (x, z) => entities.find(e => Math.abs(e.x - x) < 0.1 && Math.abs(e.z - z) < 0.1 && isWall(e));
+            const getWallAt = (x, z) => {
+                const cell = buildingGrid[getSpatialCell(x, z)];
+                if (!cell) return undefined;
+                for (let i = 0; i < cell.length; i++) {
+                    const e = cell[i];
+                    if (Math.abs(e.x - x) < 0.1 && Math.abs(e.z - z) < 0.1 && isWall(e)) return e;
+                }
+                return undefined;
+            };
             
-            let wedgeMat = mat.clone();
-            wedgeMat.side = THREE.FrontSide;
+            const wedgeMat = mat;
             
             const getMinIdForGap = (gx, gz) => {
                 const n1 = getWallAt(gx + 1, gz);
@@ -682,16 +814,8 @@ function buildEntityMesh(entity) {
                 }
             });
         }
-        if (entity.isCrenulated && !entity.isRamp && actualH > 0 && !isDamaged) {
-            const crenSlope = new THREE.BoxGeometry(1.0, 0.5, 1.0);
-            const pos = crenSlope.attributes.position;
-            for(let i=0; i<pos.count; i++) {
-                if (pos.getY(i) > 0) {
-                    pos.setX(i, pos.getX(i) * 0.5);
-                    pos.setZ(i, pos.getZ(i) * 0.5);
-                }
-            }
-            crenSlope.computeVertexNormals();
+        if (entity.isCrenulated && !entity.isRamp && actualH > 0 && !isDamaged && !canMergeWallCol) {
+            const crenSlope = _getSharedWallCrenSlopeGeo();
             const meshSlope = new THREE.Mesh(crenSlope, mat);
             meshSlope.position.y = actualH + 0.25;
             meshSlope.castShadow = !entity.isPlanned;
@@ -704,62 +828,103 @@ function buildEntityMesh(entity) {
         }
     } else if (entity.type === "tower") {
         let mat;
+        const matColor = entity.material === "wood" ? 0x8d6e63 : 0x9e9e9e;
         if (entity.isPlanned) {
             mat = new THREE.MeshBasicMaterial({ color: 0x00ff00, transparent: true, opacity: 0.4 });
         } else {
-            const matColor = entity.material === "wood" ? 0x8d6e63 : 0x9e9e9e;
             mat = getSharedMaterial(matColor, {roughness: 0.9, flatShading: true});
         }
         const visualRadius = Math.max(0.5, ((entity.dimX || (entity.radius ? entity.radius * 2 + 1 : 3)) / 2.0) - 0.15);
-        const colGeo = getSharedGeo('CylinderGeometry', visualRadius, visualRadius, entity.height, 24);
-        const mesh = new THREE.Mesh(colGeo, mat);
-        mesh.position.set(0, entity.height / 2, 0);
-        mesh.castShadow = !entity.isPlanned;
-        mesh.receiveShadow = !entity.isPlanned;
-        mesh.isCosmetic = true;
-        group.add(mesh);
-        const rimGeo = new THREE.TorusGeometry(visualRadius - 0.1, 0.25, 8, 24);
-        const rim = new THREE.Mesh(rimGeo, mat);
-        rim.rotation.x = Math.PI / 2;
-        rim.position.y = entity.height;
-        rim.castShadow = !entity.isPlanned;
-        rim.isCosmetic = true;
-        group.add(rim);
         const numCrens = Math.max(8, Math.floor(visualRadius * 4));
-        for (let i = 0; i < numCrens; i++) {
-            const angle = (i / numCrens) * Math.PI * 2;
-            const cx = Math.cos(angle) * (visualRadius - 0.25);
-            const cz = Math.sin(angle) * (visualRadius - 0.25);
-            const crenGeo = getSharedGeo('BoxGeometry', 0.5, 1.0, 0.5);
-            const meshTop = new THREE.Mesh(crenGeo, mat);
-            meshTop.position.set(cx, entity.height + 0.5, cz);
-            meshTop.rotation.y = -angle;
-            meshTop.castShadow = !entity.isPlanned;
-            meshTop.isCosmetic = true;
-            meshTop.userData.isCren = true;
-            group.add(meshTop);
+        if (!entity.isPlanned) {
+            const tKey = `tower_${visualRadius.toFixed(3)}_${entity.height}_${entity.material}`;
+            if (!_mergedMeshGeoCache[tKey]) {
+                const colGeo = getSharedGeo('CylinderGeometry', visualRadius, visualRadius, entity.height, 24);
+                const rimGeo = new THREE.TorusGeometry(visualRadius - 0.1, 0.25, 8, 24);
+                const crenGeo = getSharedGeo('BoxGeometry', 0.5, 1.0, 0.5);
+                const tParts = [
+                    { geometry: colGeo, position: [0, entity.height / 2, 0], color: matColor },
+                    { geometry: rimGeo, position: [0, entity.height, 0], rotation: [Math.PI / 2, 0, 0], color: matColor }
+                ];
+                for (let i = 0; i < numCrens; i++) {
+                    const angle = (i / numCrens) * Math.PI * 2;
+                    tParts.push({
+                        geometry: crenGeo,
+                        position: [Math.cos(angle) * (visualRadius - 0.25), entity.height + 0.5, Math.sin(angle) * (visualRadius - 0.25)],
+                        rotation: [0, -angle, 0],
+                        color: matColor
+                    });
+                }
+                _mergedMeshGeoCache[tKey] = mergeStaticGeometries(tParts);
+                rimGeo.dispose();
+            }
+            const tMesh = new THREE.Mesh(_mergedMeshGeoCache[tKey], getSharedVertexColorMaterial({ roughness: 0.9, flatShading: true }));
+            tMesh.castShadow = true;
+            tMesh.receiveShadow = true;
+            tMesh.isCosmetic = true;
+            group.add(tMesh);
+        } else {
+            const colGeo = getSharedGeo('CylinderGeometry', visualRadius, visualRadius, entity.height, 24);
+            const mesh = new THREE.Mesh(colGeo, mat);
+            mesh.position.set(0, entity.height / 2, 0);
+            mesh.isCosmetic = true;
+            group.add(mesh);
+            const rimGeo = new THREE.TorusGeometry(visualRadius - 0.1, 0.25, 8, 24);
+            const rim = new THREE.Mesh(rimGeo, mat);
+            rim.rotation.x = Math.PI / 2;
+            rim.position.y = entity.height;
+            rim.isCosmetic = true;
+            group.add(rim);
+            for (let i = 0; i < numCrens; i++) {
+                const angle = (i / numCrens) * Math.PI * 2;
+                const cx = Math.cos(angle) * (visualRadius - 0.25);
+                const cz = Math.sin(angle) * (visualRadius - 0.25);
+                const crenGeo = getSharedGeo('BoxGeometry', 0.5, 1.0, 0.5);
+                const meshTop = new THREE.Mesh(crenGeo, mat);
+                meshTop.position.set(cx, entity.height + 0.5, cz);
+                meshTop.rotation.y = -angle;
+                meshTop.isCosmetic = true;
+                meshTop.userData.isCren = true;
+                group.add(meshTop);
+            }
         }
-        // Add doors for connected walls
-        entities.forEach(w => {
-            if ((w.type === "wall_column" || w.type === "gatehouse" || w.type === "wall_ramp" || (w.type === "tower" && w !== entity)) && !w.isPlanned && w.faction === entity.faction) {
-                const wRadius = (w.dimX !== undefined ? w.dimX : (w.radius ? w.radius * 2 : 1)) / 2.0;
-                if (Math.abs(w.x - entity.x) <= visualRadius + wRadius + 0.5 && Math.abs(w.z - entity.z) <= visualRadius + wRadius + 0.5) {
-                    const wRoofY = w.y + (w.type === "wall_column" && w.blocks ? w.blocks.length : (w.height || 2.0));
-                    if (entity.y + entity.height >= wRoofY + 1.8) {
-                        let wallAngle = Math.atan2(w.z - entity.z, w.x - entity.x);
-                        let doorX = Math.cos(wallAngle) * (visualRadius - 0.2);
-                        let doorZ = Math.sin(wallAngle) * (visualRadius - 0.2);
-                        const doorGeo = getSharedGeo('BoxGeometry', 1.0, 1.5, 0.5);
-                        const doorMat = getSharedMaterial(0x3e2723, {roughness: 1.0});
-                        const door = new THREE.Mesh(doorGeo, doorMat);
-                        door.position.set(doorX, wRoofY - entity.y + 0.75, doorZ);
-                        door.rotation.y = -wallAngle;
-                        door.isCosmetic = true;
-                        group.add(door);
+        // Add doors for connected walls using spatial buildingGrid lookup
+        if (buildingGridDirty) rebuildBuildingGrid();
+        const doorRange = visualRadius + 5.0;
+        const minCX = Math.max(0, Math.floor((entity.x - doorRange + MAP_HALF_W) / SPATIAL_CELL_SIZE));
+        const maxCX = Math.min(SPATIAL_WIDTH - 1, Math.floor((entity.x + doorRange + MAP_HALF_W) / SPATIAL_CELL_SIZE));
+        const minCZ = Math.max(0, Math.floor((entity.z - doorRange + MAP_HALF_H) / SPATIAL_CELL_SIZE));
+        const maxCZ = Math.min(SPATIAL_HEIGHT - 1, Math.floor((entity.z + doorRange + MAP_HALF_H) / SPATIAL_CELL_SIZE));
+        const seenWallDoors = new Set();
+        for (let cz = minCZ; cz <= maxCZ; cz++) {
+            for (let cx = minCX; cx <= maxCX; cx++) {
+                const cell = buildingGrid[cz * SPATIAL_WIDTH + cx];
+                if (!cell) continue;
+                for (let ci = 0; ci < cell.length; ci++) {
+                    const w = cell[ci];
+                    if (seenWallDoors.has(w)) continue;
+                    seenWallDoors.add(w);
+                    if ((w.type === "wall_column" || w.type === "gatehouse" || w.type === "wall_ramp" || (w.type === "tower" && w !== entity)) && !w.isPlanned && !w.isDead && w.faction === entity.faction) {
+                        const wRadius = (w.dimX !== undefined ? w.dimX : (w.radius ? w.radius * 2 : 1)) / 2.0;
+                        if (Math.abs(w.x - entity.x) <= visualRadius + wRadius + 0.5 && Math.abs(w.z - entity.z) <= visualRadius + wRadius + 0.5) {
+                            const wRoofY = w.y + (w.type === "wall_column" && w.blocks ? w.blocks.length : (w.height || 2.0));
+                            if (entity.y + entity.height >= wRoofY + 1.8) {
+                                let wallAngle = Math.atan2(w.z - entity.z, w.x - entity.x);
+                                let doorX = Math.cos(wallAngle) * (visualRadius - 0.2);
+                                let doorZ = Math.sin(wallAngle) * (visualRadius - 0.2);
+                                const doorGeo = getSharedGeo('BoxGeometry', 1.0, 1.5, 0.5);
+                                const doorMat = getSharedMaterial(0x3e2723, {roughness: 1.0});
+                                const door = new THREE.Mesh(doorGeo, doorMat);
+                                door.position.set(doorX, wRoofY - entity.y + 0.75, doorZ);
+                                door.rotation.y = -wallAngle;
+                                door.isCosmetic = true;
+                                group.add(door);
+                            }
+                        }
                     }
                 }
             }
-        });
+        }
     } else if (entity.type === "gatehouse") {
         const dimX = entity.dimX || 1;
         const dimY = entity.dimY || 1;
@@ -771,72 +936,60 @@ function buildEntityMesh(entity) {
             group.add(mesh);
         } else {
             const matColor = entity.material === "wood" ? 0x8d6e63 : 0x757575;
-            const mat = getSharedMaterial(matColor, {roughness: 0.8, flatShading: true});
             // Invisible Hitbox for Raycasting (selection/clicking)
-            const hitMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
-            const hitBox = new THREE.Mesh(getSharedGeo('BoxGeometry', dimX, dimY, dimZ), hitMat);
+            const hitBox = new THREE.Mesh(getSharedGeo('BoxGeometry', dimX, dimY, dimZ), getSharedHiddenHitboxMaterial());
             hitBox.position.y = dimY / 2;
             group.add(hitBox);
-            // Top Surface
+            // Merged Top Surface + 4 Corner Pillars
             const topThickness = 0.5;
-            const topMesh = new THREE.Mesh(getSharedGeo('BoxGeometry', dimX, topThickness, dimZ), mat);
-            topMesh.position.y = dimY - (topThickness / 2);
-            topMesh.castShadow = true;
-            topMesh.receiveShadow = true;
-            group.add(topMesh);
-            // 4 Corner Pillars
             const pW = 0.25;
             const pH = dimY - topThickness;
-            const pillarGeo = getSharedGeo('BoxGeometry', pW, pH, pW);
-            const offsets = [
-                [-dimX/2 + pW/2, -dimZ/2 + pW/2],
-                [ dimX/2 - pW/2, -dimZ/2 + pW/2],
-                [-dimX/2 + pW/2,  dimZ/2 - pW/2],
-                [ dimX/2 - pW/2,  dimZ/2 - pW/2]
-            ];
-            offsets.forEach(off => {
-                const p = new THREE.Mesh(pillarGeo, mat);
-                p.position.set(off[0], pH / 2, off[1]);
-                p.castShadow = true;
-                p.receiveShadow = true;
-                group.add(p);
-            });
-            // Metal Bar Gate (Portcullis Cage)
-            const gateGroup = new THREE.Group();
-            gateGroup.name = "gatehouseDoor";
-            if (entity.isOpen) gateGroup.visible = false;
-            const ironMat = getSharedMaterial(0x333333, {metalness: 0.8, roughness: 0.5});
-            // X-aligned bars
-            const numBarsX = Math.max(2, Math.floor((dimX - pW*2) * 3));
-            const spacingX = (dimX - pW*2) / numBarsX;
-            for(let i=0; i<=numBarsX; i++) {
-                const b1 = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.08, pH, 0.08), ironMat);
-                b1.position.set(-dimX/2 + pW + i*spacingX, pH/2, dimZ/2 - pW/2);
-                gateGroup.add(b1);
-                const b2 = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.08, pH, 0.08), ironMat);
-                b2.position.set(-dimX/2 + pW + i*spacingX, pH/2, -dimZ/2 + pW/2);
-                gateGroup.add(b2);
+            const frameKey = `gh_frame_${dimX}_${dimY}_${dimZ}_${entity.material}`;
+            if (!_mergedMeshGeoCache[frameKey]) {
+                const topGeo = getSharedGeo('BoxGeometry', dimX, topThickness, dimZ);
+                const pillarGeo = getSharedGeo('BoxGeometry', pW, pH, pW);
+                const frameParts = [
+                    { geometry: topGeo, position: [0, dimY - (topThickness / 2), 0], color: matColor },
+                    { geometry: pillarGeo, position: [-dimX/2 + pW/2, pH / 2, -dimZ/2 + pW/2], color: matColor },
+                    { geometry: pillarGeo, position: [ dimX/2 - pW/2, pH / 2, -dimZ/2 + pW/2], color: matColor },
+                    { geometry: pillarGeo, position: [-dimX/2 + pW/2, pH / 2,  dimZ/2 - pW/2], color: matColor },
+                    { geometry: pillarGeo, position: [ dimX/2 - pW/2, pH / 2,  dimZ/2 - pW/2], color: matColor }
+                ];
+                _mergedMeshGeoCache[frameKey] = mergeStaticGeometries(frameParts);
             }
-            // Z-aligned bars
-            const numBarsZ = Math.max(2, Math.floor((dimZ - pW*2) * 3));
-            const spacingZ = (dimZ - pW*2) / numBarsZ;
-            for(let i=0; i<=numBarsZ; i++) {
-                const b3 = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.08, pH, 0.08), ironMat);
-                b3.position.set(dimX/2 - pW/2, pH/2, -dimZ/2 + pW + i*spacingZ);
-                gateGroup.add(b3);
-                const b4 = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.08, pH, 0.08), ironMat);
-                b4.position.set(-dimX/2 + pW/2, pH/2, -dimZ/2 + pW + i*spacingZ);
-                gateGroup.add(b4);
+            const frameMesh = new THREE.Mesh(_mergedMeshGeoCache[frameKey], getSharedVertexColorMaterial({ roughness: 0.8, flatShading: true }));
+            frameMesh.castShadow = true;
+            frameMesh.receiveShadow = true;
+            group.add(frameMesh);
+            // Merged Metal Bar Gate (Portcullis Cage) preserving name="gatehouseDoor"
+            const doorKey = `gh_door_${dimX}_${dimY}_${dimZ}`;
+            if (!_mergedMeshGeoCache[doorKey]) {
+                const doorParts = [];
+                const barGeo = getSharedGeo('BoxGeometry', 0.08, pH, 0.08);
+                const numBarsX = Math.max(2, Math.floor((dimX - pW*2) * 3));
+                const spacingX = (dimX - pW*2) / numBarsX;
+                for (let i = 0; i <= numBarsX; i++) {
+                    doorParts.push({ geometry: barGeo, position: [-dimX/2 + pW + i*spacingX, pH/2, dimZ/2 - pW/2], color: 0x333333 });
+                    doorParts.push({ geometry: barGeo, position: [-dimX/2 + pW + i*spacingX, pH/2, -dimZ/2 + pW/2], color: 0x333333 });
+                }
+                const numBarsZ = Math.max(2, Math.floor((dimZ - pW*2) * 3));
+                const spacingZ = (dimZ - pW*2) / numBarsZ;
+                for (let i = 0; i <= numBarsZ; i++) {
+                    doorParts.push({ geometry: barGeo, position: [dimX/2 - pW/2, pH/2, -dimZ/2 + pW + i*spacingZ], color: 0x333333 });
+                    doorParts.push({ geometry: barGeo, position: [-dimX/2 + pW/2, pH/2, -dimZ/2 + pW + i*spacingZ], color: 0x333333 });
+                }
+                const hBandGeo = getSharedGeo('BoxGeometry', dimX - pW, 0.08, dimZ - pW);
+                for (let y = 0.8; y < pH; y += 0.8) {
+                    doorParts.push({ geometry: hBandGeo, position: [0, y, 0], color: 0x333333 });
+                }
+                _mergedMeshGeoCache[doorKey] = mergeStaticGeometries(doorParts);
             }
-            // Horizontal bands
-            for (let y = 0.8; y < pH; y += 0.8) {
-                const hBand = new THREE.Mesh(getSharedGeo('BoxGeometry', dimX - pW, 0.08, dimZ - pW), ironMat);
-                hBand.position.y = y;
-                gateGroup.add(hBand);
-            }
-            group.add(gateGroup);
+            const gateDoorMesh = new THREE.Mesh(_mergedMeshGeoCache[doorKey], getSharedVertexColorMaterial({ metalness: 0.8, roughness: 0.5 }));
+            gateDoorMesh.name = "gatehouseDoor";
+            if (entity.isOpen) gateDoorMesh.visible = false;
+            group.add(gateDoorMesh);
         }
-    } else if (["poleturner", "gruntshop", "blacksmith", "fletcher", "knightarms", "tailor", "armorer", "carpenter", "jeweler"].includes(entity.type)) {
+    } else if (["poleturner", "gruntshop", "blacksmith", "fletcher", "knightarms", "tailor", "armorer", "carpenter", "jeweler", "whitesmith"].includes(entity.type)) {
         // Generic wood production workshop with custom decorations
         const baseBuild = new THREE.Mesh(getSharedGeo('BoxGeometry', 3.0, 2.0, 3.0), getSharedMaterial(BUILDING_TYPES[entity.type].color ));
         baseBuild.position.y = 1.0;
@@ -855,7 +1008,7 @@ function buildEntityMesh(entity) {
         else if (entity.type === "fletcher") { cz = 0.9; }
         else if (entity.type === "tailor") { cx = 0.9; cz = 0.9; }
         else if (entity.type === "armorer") { cx = 0.9; }
-        if (entity.type !== "carpenter" && entity.type !== "jeweler") {
+        if (entity.type !== "carpenter" && entity.type !== "jeweler" && entity.type !== "whitesmith") {
             const chimney = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.5, 1.5, 0.5), getSharedMaterial(BUILDING_TYPES[entity.type].color ));
             chimney.position.set(cx, 2.5, cz);
             group.add(chimney);
@@ -875,32 +1028,18 @@ function buildEntityMesh(entity) {
             });
         }
         let emoji = "";
-        if (entity.type === "poleturner") emoji = "⚔️";
+        if (entity.type === "poleturner") emoji = "🎋";
         else if (entity.type === "gruntshop") emoji = "🪓";
         else if (entity.type === "blacksmith") emoji = "⚒️";
         else if (entity.type === "fletcher") emoji = "🏹";
-        else if (entity.type === "knightarms") emoji = "🛡️";
+        else if (entity.type === "knightarms") emoji = "⚜️";
         else if (entity.type === "tailor") emoji = "🧵";
-        else if (entity.type === "armorer") emoji = "👕";
-        else if (entity.type === "carpenter") emoji = "🪚";
-        else if (entity.type === "jeweler") emoji = "💍";
+        else if (entity.type === "armorer") emoji = "🥋";
+        else if (entity.type === "carpenter") emoji = "🪑";
+        else if (entity.type === "jeweler") emoji = "💎";
+        else if (entity.type === "whitesmith") emoji = "🍴";
         if (emoji) {
-            const canvas = document.createElement("canvas");
-            canvas.width = 128;
-            canvas.height = 128;
-            const ctx = canvas.getContext("2d");
-            const wallColor = BUILDING_TYPES[entity.type].color.toString(16).padStart(6, '0');
-            ctx.fillStyle = "#" + wallColor;
-            ctx.fillRect(0, 0, 128, 128);
-            ctx.strokeStyle = "#3e2723";
-            ctx.lineWidth = 16;
-            ctx.strokeRect(0, 0, 128, 128);
-            ctx.font = "80px sans-serif";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(emoji, 64, 72);
-            const tex = new THREE.CanvasTexture(canvas);
-            const signMat = new THREE.MeshStandardMaterial({ map: tex });
+            const signMat = _getSharedWorkshopSignMaterial(entity.type, emoji);
             const sign = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.7, 0.7, 0.1), signMat);
             sign.position.set(0, 3.8, 0);
             const signPost = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.05, 0.05, 0.8, 4), getSharedMaterial(0x3e2723 ));
@@ -910,90 +1049,75 @@ function buildEntityMesh(entity) {
         }
     } else if (entity.type === "king" || (entity.type === "soldier" && entity.weapon === "RoyalKnight")) {
         const isRK = entity.weapon === "RoyalKnight";
-        const body = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.45, 0.45, 1.3, 8), getSharedMaterial(0xffd700, {roughness: 0.2, metalness: 0.9}));
-        body.position.y = 0.65;
-        body.castShadow = true;
-        group.add(body);
-        const sash = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.48, 0.48, 0.15, 8), getSharedMaterial(teamColor ));
-        sash.position.y = 0.55;
-        group.add(sash);
-        const head = new THREE.Mesh(getSharedGeo('SphereGeometry', 0.3, 8, 8), getSharedMaterial(0xffcc80 ));
-        head.position.y = 1.45;
-        group.add(head);
-        if (isRK) {
-            const helm = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.32, 0.32, 0.4, 8), getSharedMaterial(0xffd700, {roughness: 0.2, metalness: 0.9}));
-            helm.position.y = 1.6;
-            group.add(helm);
-            
-            const plume = new THREE.Mesh(getSharedGeo('ConeGeometry', 0.12, 0.5, 5), getSharedMaterial(teamColor ));
-            plume.position.set(0, 1.85, -0.08);
-            plume.rotation.x = -0.4;
-            group.add(plume);
-        } else {
-            const crownGroup = new THREE.Group();
-            crownGroup.position.set(0, 1.7, 0);
-            const crownBase = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.24, 0.24, 0.12, 8), getSharedMaterial(0xffd700 ));
-            crownGroup.add(crownBase);
-            for (let i = 0; i < 5; i++) {
-                const angle = (i / 5) * Math.PI * 2;
-                const spike = new THREE.Mesh(getSharedGeo('ConeGeometry', 0.06, 0.2, 4), getSharedMaterial(0xffd700 ));
-                spike.position.set(Math.cos(angle) * 0.22, 0.14, Math.sin(angle) * 0.22);
-                crownGroup.add(spike);
+        const yShift = entity.hasHorse ? 0.8 : 0.0;
+        const rkGoldKey = `${isRK ? "rk" : "king"}_gold_${!!entity.hasHorse}`;
+        if (!_mergedMeshGeoCache[rkGoldKey]) {
+            const goldParts = [
+                { geometry: getSharedGeo('CylinderGeometry', 0.45, 0.45, 1.3, 8), position: [0, 0.65 + yShift, 0], color: 0xffd700 }
+            ];
+            if (isRK) {
+                goldParts.push({ geometry: getSharedGeo('CylinderGeometry', 0.32, 0.32, 0.4, 8), position: [0, 1.6 + yShift, 0], color: 0xffd700 });
             }
-            group.add(crownGroup);
+            _mergedMeshGeoCache[rkGoldKey] = mergeStaticGeometries(goldParts);
         }
-        const cape = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.8, 1.2, 0.08), getSharedMaterial(teamColor ));
-        cape.position.set(0, 0.7, -0.45);
-        cape.rotation.x = 0.12;
-        group.add(cape);
-        
-        if (entity.hasHorse) {
-            const horseGeo = getSharedGeo('BoxGeometry', 0.8, 1.2, 1.8);
-            const horseMat = getSharedMaterial(0x4e342e );
-            const horseBody = new THREE.Mesh(horseGeo, horseMat);
-            horseBody.position.set(0, 0.6, 0);
-            group.add(horseBody);
-            const horseHeadGeo = getSharedGeo('BoxGeometry', 0.4, 0.5, 0.6);
-            const horseHead = new THREE.Mesh(horseHeadGeo, horseMat);
-            horseHead.position.set(0, 1.3, 1.0);
-            group.add(horseHead);
-            // shift human parts up
-            group.children.forEach(c => {
-                if (c !== horseBody && c !== horseHead) {
-                    c.position.y += 0.8;
+        const rkGoldMesh = new THREE.Mesh(_mergedMeshGeoCache[rkGoldKey], getSharedMaterial(0xffd700, { roughness: 0.2, metalness: 0.9 }));
+        rkGoldMesh.castShadow = true;
+        group.add(rkGoldMesh);
+
+        const rkMatteKey = `${isRK ? "rk" : "king"}_matte_${entity.faction}_${!!entity.hasHorse}`;
+        if (!_mergedMeshGeoCache[rkMatteKey]) {
+            const matteParts = [
+                { geometry: getSharedGeo('CylinderGeometry', 0.48, 0.48, 0.15, 8), position: [0, 0.55 + yShift, 0], color: teamColor },
+                { geometry: getSharedGeo('SphereGeometry', 0.3, 8, 8), position: [0, 1.45 + yShift, 0], color: 0xffcc80 },
+                { geometry: getSharedGeo('BoxGeometry', 0.8, 1.2, 0.08), position: [0, 0.7 + yShift, -0.45], rotation: [0.12, 0, 0], color: teamColor }
+            ];
+            if (isRK) {
+                matteParts.push({ geometry: getSharedGeo('ConeGeometry', 0.12, 0.5, 5), position: [0, 1.85 + yShift, -0.08], rotation: [-0.4, 0, 0], color: teamColor });
+            } else {
+                matteParts.push({ geometry: getSharedGeo('CylinderGeometry', 0.24, 0.24, 0.12, 8), position: [0, 1.7 + yShift, 0], color: 0xffd700 });
+                const spikeGeo = getSharedGeo('ConeGeometry', 0.06, 0.2, 4);
+                for (let i = 0; i < 5; i++) {
+                    const angle = (i / 5) * Math.PI * 2;
+                    matteParts.push({ geometry: spikeGeo, position: [Math.cos(angle) * 0.22, 1.84 + yShift, Math.sin(angle) * 0.22], color: 0xffd700 });
                 }
-            });
+            }
+            if (entity.hasHorse) {
+                matteParts.push({ geometry: getSharedGeo('BoxGeometry', 0.8, 1.2, 1.8), position: [0, 0.6, 0], color: 0x4e342e });
+                matteParts.push({ geometry: getSharedGeo('BoxGeometry', 0.4, 0.5, 0.6), position: [0, 1.3, 1.0], color: 0x4e342e });
+            }
+            _mergedMeshGeoCache[rkMatteKey] = mergeStaticGeometries(matteParts);
         }
-        
+        const rkMatteMesh = new THREE.Mesh(_mergedMeshGeoCache[rkMatteKey], getSharedVertexColorMaterial());
+        rkMatteMesh.castShadow = true;
+        group.add(rkMatteMesh);
+
         if (isRK) {
             group.scale.set(0.9, 0.9, 0.9);
         }
     } else if (entity.type === "peasant") {
-        const body = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.24, 0.28, 0.72, 6), getSharedMaterial(0x8d6e63 ));
-        body.position.y = 0.36;
-        body.castShadow = true;
-        group.add(body);
-        const collar = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.25, 0.25, 0.08, 6), getSharedMaterial(teamColor ));
-        collar.position.y = 0.76;
-        group.add(collar);
-        const head = new THREE.Mesh(getSharedGeo('SphereGeometry', 0.18, 8, 8), getSharedMaterial(0xffcc80 ));
-        head.position.y = 0.96;
-        group.add(head);
-        // Straw hat
-        const hat = new THREE.Mesh(getSharedGeo('ConeGeometry', 0.38, 0.18, 6), getSharedMaterial(0xd7ccc8 ));
-        hat.position.y = 1.1;
-        group.add(hat);
-        // Tool in hand
+        const pKey = `peasant_${entity.faction}`;
+        if (!_mergedMeshGeoCache[pKey]) {
+            _mergedMeshGeoCache[pKey] = mergeStaticGeometries([
+                { geometry: getSharedGeo('CylinderGeometry', 0.24, 0.28, 0.72, 6), position: [0, 0.36, 0], color: 0x8d6e63 },
+                { geometry: getSharedGeo('CylinderGeometry', 0.25, 0.25, 0.08, 6), position: [0, 0.76, 0], color: teamColor },
+                { geometry: getSharedGeo('SphereGeometry', 0.18, 8, 8), position: [0, 0.96, 0], color: 0xffcc80 },
+                { geometry: getSharedGeo('ConeGeometry', 0.38, 0.18, 6), position: [0, 1.1, 0], color: 0xd7ccc8 }
+            ]);
+        }
+        const pBody = new THREE.Mesh(_mergedMeshGeoCache[pKey], getSharedVertexColorMaterial());
+        pBody.castShadow = true;
+        group.add(pBody);
         const toolGroup = new THREE.Group();
         toolGroup.name = "weaponGroup";
         toolGroup.position.set(0.35, 0.4, 0.2);
         toolGroup.rotation.x = Math.PI / 6;
-        const shaft = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.02, 0.02, 0.8, 4), getSharedMaterial(0x5d4037 ));
-        shaft.position.y = 0.2;
-        toolGroup.add(shaft);
-        const blade = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.16, 0.03, 0.05), getSharedMaterial(0xb0bec5 ));
-        blade.position.set(0, 0.58, 0.06);
-        toolGroup.add(blade);
+        if (!_mergedWeaponGeoCache["peasant_tool"]) {
+            _mergedWeaponGeoCache["peasant_tool"] = mergeStaticGeometries([
+                { geometry: getSharedGeo('CylinderGeometry', 0.02, 0.02, 0.8, 4), position: [0, 0.2, 0], color: 0x5d4037 },
+                { geometry: getSharedGeo('BoxGeometry', 0.16, 0.03, 0.05), position: [0, 0.58, 0.06], color: 0xb0bec5 }
+            ]);
+        }
+        toolGroup.add(new THREE.Mesh(_mergedWeaponGeoCache["peasant_tool"], getSharedVertexColorMaterial()));
         group.add(toolGroup);
     } else if (entity.type === "soldier" && entity.weapon === "Assassin") {
         const bodyMat = getSharedMaterial(0x111111, {transparent: true, opacity: 1.0}); // All black
@@ -1009,7 +1133,7 @@ function buildEntityMesh(entity) {
         group.add(head);
         // Sash (team color)
         const sashMat = getSharedMaterial(teamColor, {transparent: true, opacity: 1.0});
-        const sash = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.05, 8, 12), sashMat);
+        const sash = new THREE.Mesh(getSharedGeo('TorusGeometry', 0.35, 0.05, 8, 12), sashMat);
         sash.rotation.x = Math.PI / 4;
         sash.position.y = 0.5;
         sash.name = "assassinSash";
@@ -1197,17 +1321,7 @@ function buildEntityMesh(entity) {
         toolGroup.add(pouch);
         group.add(toolGroup);
     } else if (entity.type === "soldier" && entity.weapon === "Doppelsoldner") {
-        const bodyCanvas = document.createElement("canvas");
-        bodyCanvas.width = 64; bodyCanvas.height = 64;
-        const bctx = bodyCanvas.getContext("2d");
-        const teamColor = entity.faction === "red" ? "#d32f2f" : "#1976d2";
-        bctx.fillStyle = "#ffd700"; // Yellow
-        bctx.fillRect(0,0,64,64);
-        bctx.fillStyle = teamColor;
-        bctx.fillRect(0,0,32,32); bctx.fillRect(32,32,32,32);
-        const bodyTex = new THREE.CanvasTexture(bodyCanvas);
-        bodyTex.magFilter = THREE.NearestFilter;
-        const body = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.28, 0.32, 0.9, 8), new THREE.MeshStandardMaterial({ map: bodyTex }));
+        const body = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.28, 0.32, 0.9, 8), _getSharedDoppelsoldnerMaterial(entity.faction));
         body.position.y = 0.45;
         body.castShadow = true;
         group.add(body);
@@ -1282,68 +1396,39 @@ function buildEntityMesh(entity) {
         bruteGroup.scale.set(1.5, 1.5, 1.5);
         group.add(bruteGroup);
     } else if (entity.type === "soldier") {
-        const body = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.28, 0.32, 0.9, 8), getSharedMaterial(0x78909c, {metalness: 0.6}));
-        body.position.y = 0.45;
-        body.castShadow = true;
-        group.add(body);
-        const head = new THREE.Mesh(getSharedGeo('SphereGeometry', 0.20, 8, 8), getSharedMaterial(0xffcc80 ));
-        head.position.y = 1.1;
-        group.add(head);
-        const shoulders = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.65, 0.12, 0.26), getSharedMaterial(teamColor ));
-        shoulders.position.set(0, 0.86, 0);
-        group.add(shoulders);
-        // Layer stack armor configurations
         const hasCloth = entity.armors.includes("cloth");
         const hasLeather = entity.armors.includes("leather");
         const hasChain = entity.armors.includes("chain");
         const hasPlate = entity.armors.includes("plate");
-        if (hasCloth) {
-            const clothShirt = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.31, 0.35, 0.65, 8), getSharedMaterial(0xffffff ));
-            clothShirt.position.y = 0.42;
-            group.add(clothShirt);
+        const solKey = `sol_${entity.faction}_${hasCloth?1:0}${hasLeather?1:0}${hasChain?1:0}${hasPlate?1:0}_${entity.hasHorse?1:0}`;
+        if (!_mergedMeshGeoCache[solKey]) {
+            const yShift = entity.hasHorse ? 0.8 : 0.0;
+            const sParts = [
+                { geometry: getSharedGeo('CylinderGeometry', 0.28, 0.32, 0.9, 8), position: [0, 0.45 + yShift, 0], color: 0x78909c },
+                { geometry: getSharedGeo('SphereGeometry', 0.20, 8, 8), position: [0, 1.1 + yShift, 0], color: 0xffcc80 },
+                { geometry: getSharedGeo('BoxGeometry', 0.65, 0.12, 0.26), position: [0, 0.86 + yShift, 0], color: teamColor }
+            ];
+            if (hasCloth) sParts.push({ geometry: getSharedGeo('CylinderGeometry', 0.31, 0.35, 0.65, 8), position: [0, 0.42 + yShift, 0], color: 0xffffff });
+            if (hasLeather) sParts.push({ geometry: getSharedGeo('CylinderGeometry', 0.30, 0.33, 0.4, 8), position: [0, 0.2 + yShift, 0], color: 0x5d4037 });
+            if (hasChain) sParts.push({ geometry: getSharedGeo('CylinderGeometry', 0.33, 0.33, 0.36, 8), position: [0, 0.65 + yShift, 0], color: 0x455a64 });
+            if (hasPlate) {
+                sParts.push({ geometry: getSharedGeo('CylinderGeometry', 0.22, 0.22, 0.26, 8), position: [0, 1.25 + yShift, 0], color: 0xb0bec5 });
+                sParts.push({ geometry: getSharedGeo('ConeGeometry', 0.08, 0.32, 5), position: [0, 1.45 + yShift, -0.08], rotation: [-0.4, 0, 0], color: teamColor });
+            }
+            if (entity.hasHorse) {
+                sParts.push({ geometry: getSharedGeo('BoxGeometry', 0.8, 1.2, 1.8), position: [0, 0.6, 0], color: 0x4e342e });
+                sParts.push({ geometry: getSharedGeo('BoxGeometry', 0.4, 0.5, 0.6), position: [0, 1.3, 1.0], color: 0x4e342e });
+            }
+            _mergedMeshGeoCache[solKey] = mergeStaticGeometries(sParts);
         }
-        if (hasLeather) {
-            const bootMat = getSharedMaterial(0x5d4037 );
-            const leatherBoots = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.30, 0.33, 0.4, 8), bootMat);
-            leatherBoots.position.y = 0.2;
-            group.add(leatherBoots);
-        }
-        if (hasChain) {
-            const chainMail = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.33, 0.33, 0.36, 8), getSharedMaterial(0x455a64, {metalness: 0.8}));
-            chainMail.position.y = 0.65;
-            group.add(chainMail);
-        }
-        if (hasPlate) {
-            const helm = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.22, 0.22, 0.26, 8), getSharedMaterial(0xb0bec5, {metalness: 0.9}));
-            helm.position.y = 1.25;
-            group.add(helm);
-            const plume = new THREE.Mesh(getSharedGeo('ConeGeometry', 0.08, 0.32, 5), getSharedMaterial(teamColor ));
-            plume.position.set(0, 1.45, -0.08);
-            plume.rotation.x = -0.4;
-            group.add(plume);
-        }
+        const solBody = new THREE.Mesh(_mergedMeshGeoCache[solKey], getSharedVertexColorMaterial({ metalness: 0.35, roughness: 0.6 }));
+        solBody.castShadow = true;
+        group.add(solBody);
         const weaponMesh = buildWeaponMesh(entity.weapon);
         if (weaponMesh) {
             weaponMesh.name = "weaponGroup";
-            weaponMesh.position.set(0.42, 0.6, 0.2);
+            weaponMesh.position.set(0.42, entity.hasHorse ? 1.4 : 0.6, 0.2);
             group.add(weaponMesh);
-        }
-        if (entity.hasHorse) {
-            const horseGeo = getSharedGeo('BoxGeometry', 0.8, 1.2, 1.8);
-            const horseMat = getSharedMaterial(0x4e342e );
-            const horseBody = new THREE.Mesh(horseGeo, horseMat);
-            horseBody.position.set(0, 0.6, 0);
-            group.add(horseBody);
-            const horseHeadGeo = getSharedGeo('BoxGeometry', 0.4, 0.5, 0.6);
-            const horseHead = new THREE.Mesh(horseHeadGeo, horseMat);
-            horseHead.position.set(0, 1.3, 1.0);
-            group.add(horseHead);
-            // shift human parts up
-            group.children.forEach(c => {
-                if (c !== horseBody && c !== horseHead) {
-                    c.position.y += 0.8;
-                }
-            });
         }
     } else if (entity.type === "siegeshop") {
         const bodyGeo = getSharedGeo('BoxGeometry', 5.0, 2.5, 5.0);
@@ -1570,98 +1655,44 @@ function buildEntityMesh(entity) {
 
         group.add(ramBeam);
     } else if (entity.type === "siege_tower") {
-        // Base Chassis
-        const chassis = new THREE.Mesh(getSharedGeo('BoxGeometry', 1.8, 0.25, 2.2), getSharedMaterial(0x4e342e));
-        chassis.position.y = 0.4;
-        chassis.castShadow = true;
-        group.add(chassis);
-
-        // 6 Heavy Wooden Wheels (front, mid, back)
-        const wheels = [
-            [-0.95, 0.7], [0.95, 0.7],
-            [-0.95, 0.0], [0.95, 0.0],
-            [-0.95, -0.7], [0.95, -0.7]
-        ];
-        wheels.forEach(pos => {
-            const w = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.4, 0.4, 0.2, 8), getSharedMaterial(0x3e2723));
-            w.position.set(pos[0], 0.4, pos[1]);
-            w.rotation.z = Math.PI / 2;
-            group.add(w);
-            // Iron hubcap
-            const hub = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.12, 0.12, 0.24, 8), getSharedMaterial(0x78909c));
-            hub.position.set(pos[0], 0.4, pos[1]);
-            hub.rotation.z = Math.PI / 2;
-            group.add(hub);
-        });
-
-        // 4 Main Vertical Corner Timbers extending from chassis to top platform (y: 0.5 to 6.0)
-        const posts = [ [-0.8, 0.9], [0.8, 0.9], [-0.8, -0.9], [0.8, -0.9] ];
-        posts.forEach(pos => {
-            const post = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.18, 5.8, 0.18), getSharedMaterial(0x3e2723));
-            post.position.set(pos[0], 3.2, pos[1]);
-            post.castShadow = true;
-            group.add(post);
-        });
-
-        // Internal Wooden Floor Decks at tier 1 (y = 2.4), tier 2 (y = 4.2), and top deck (y = 6.0)
-        const tier1 = new THREE.Mesh(getSharedGeo('BoxGeometry', 1.6, 0.12, 1.8), getSharedMaterial(0x5d4037));
-        tier1.position.set(0, 2.4, 0);
-        group.add(tier1);
-
-        const tier2 = new THREE.Mesh(getSharedGeo('BoxGeometry', 1.6, 0.12, 1.8), getSharedMaterial(0x5d4037));
-        tier2.position.set(0, 4.2, 0);
-        group.add(tier2);
-
-        const topDeck = new THREE.Mesh(getSharedGeo('BoxGeometry', 1.7, 0.15, 2.0), getSharedMaterial(0x5d4037));
-        topDeck.position.set(0, 6.0, 0);
-        topDeck.castShadow = true;
-        group.add(topDeck);
-
-        // Internal Climbing Ladders (back internal frame)
-        for (let ly = 1.0; ly < 5.8; ly += 0.5) {
-            const rung = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.03, 0.03, 0.6, 4), getSharedMaterial(0x8d6e63));
-            rung.position.set(0, ly, -0.7);
-            rung.rotation.z = Math.PI / 2;
-            group.add(rung);
+        const stKey = `siege_tower_${entity.faction}`;
+        if (!_mergedMeshGeoCache[stKey]) {
+            const bannerColor = entity.faction === "red" ? 0xb71c1c : 0x1565c0;
+            const stParts = [
+                { geometry: getSharedGeo('BoxGeometry', 1.8, 0.25, 2.2), position: [0, 0.4, 0], color: 0x4e342e },
+                { geometry: getSharedGeo('BoxGeometry', 1.6, 0.12, 1.8), position: [0, 2.4, 0], color: 0x5d4037 },
+                { geometry: getSharedGeo('BoxGeometry', 1.6, 0.12, 1.8), position: [0, 4.2, 0], color: 0x5d4037 },
+                { geometry: getSharedGeo('BoxGeometry', 1.7, 0.15, 2.0), position: [0, 6.0, 0], color: 0x5d4037 },
+                { geometry: getSharedGeo('BoxGeometry', 0.08, 5.0, 1.8), position: [-0.8, 3.2, 0], color: 0x4e342e },
+                { geometry: getSharedGeo('BoxGeometry', 0.08, 5.0, 1.8), position: [0.8, 3.2, 0], color: 0x4e342e },
+                { geometry: getSharedGeo('BoxGeometry', 1.6, 4.8, 0.08), position: [0, 3.3, 0.9], color: 0x4e342e },
+                { geometry: getSharedGeo('BoxGeometry', 0.06, 0.12, 2.3), position: [-0.81, 3.2, 0], rotation: [Math.PI / 4, 0, 0], color: 0x2e1a0f },
+                { geometry: getSharedGeo('BoxGeometry', 0.06, 0.12, 2.3), position: [0.81, 3.2, 0], rotation: [-Math.PI / 4, 0, 0], color: 0x2e1a0f },
+                { geometry: getSharedGeo('BoxGeometry', 0.1, 0.8, 1.8), position: [-0.85, 6.4, 0], color: 0x3e2723 },
+                { geometry: getSharedGeo('BoxGeometry', 0.1, 0.8, 1.8), position: [0.85, 6.4, 0], color: 0x3e2723 },
+                { geometry: getSharedGeo('BoxGeometry', 0.04, 0.6, 0.9), position: [0.8, 6.7, -0.4], color: bannerColor }
+            ];
+            const wheelGeo = getSharedGeo('CylinderGeometry', 0.4, 0.4, 0.2, 8);
+            const hubGeo = getSharedGeo('CylinderGeometry', 0.12, 0.12, 0.24, 8);
+            const wheels = [[-0.95, 0.7], [0.95, 0.7], [-0.95, 0.0], [0.95, 0.0], [-0.95, -0.7], [0.95, -0.7]];
+            for (let wi = 0; wi < wheels.length; wi++) {
+                stParts.push({ geometry: wheelGeo, position: [wheels[wi][0], 0.4, wheels[wi][1]], rotation: [0, 0, Math.PI / 2], color: 0x3e2723 });
+                stParts.push({ geometry: hubGeo, position: [wheels[wi][0], 0.4, wheels[wi][1]], rotation: [0, 0, Math.PI / 2], color: 0x78909c });
+            }
+            const postGeo = getSharedGeo('BoxGeometry', 0.18, 5.8, 0.18);
+            const posts = [[-0.8, 0.9], [0.8, 0.9], [-0.8, -0.9], [0.8, -0.9]];
+            for (let pi = 0; pi < posts.length; pi++) {
+                stParts.push({ geometry: postGeo, position: [posts[pi][0], 3.2, posts[pi][1]], color: 0x3e2723 });
+            }
+            const rungGeo = getSharedGeo('CylinderGeometry', 0.03, 0.03, 0.6, 4);
+            for (let ly = 1.0; ly < 5.8; ly += 0.5) {
+                stParts.push({ geometry: rungGeo, position: [0, ly, -0.7], rotation: [0, 0, Math.PI / 2], color: 0x8d6e63 });
+            }
+            _mergedMeshGeoCache[stKey] = mergeStaticGeometries(stParts);
         }
-
-        // Heavy Protective Timber Planking on Left & Right Sides (y: 0.5 to 6.0)
-        const leftPlanks = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.08, 5.0, 1.8), getSharedMaterial(0x4e342e));
-        leftPlanks.position.set(-0.8, 3.2, 0);
-        leftPlanks.castShadow = true;
-        group.add(leftPlanks);
-
-        const rightPlanks = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.08, 5.0, 1.8), getSharedMaterial(0x4e342e));
-        rightPlanks.position.set(0.8, 3.2, 0);
-        rightPlanks.castShadow = true;
-        group.add(rightPlanks);
-
-        // Front Protective Timber Wall with Arrow Slits (open at bottom so troops can see out, covered middle, assault top)
-        const frontPlanks = new THREE.Mesh(getSharedGeo('BoxGeometry', 1.6, 4.8, 0.08), getSharedMaterial(0x4e342e));
-        frontPlanks.position.set(0, 3.3, 0.9);
-        frontPlanks.castShadow = true;
-        group.add(frontPlanks);
-
-        // Cross Timber X-Bracing on Left & Right
-        const braceGeo = getSharedGeo('BoxGeometry', 0.06, 0.12, 2.3);
-        const braceMat = getSharedMaterial(0x2e1a0f);
-        const b1 = new THREE.Mesh(braceGeo, braceMat);
-        b1.position.set(-0.81, 3.2, 0);
-        b1.rotation.x = Math.PI / 4;
-        group.add(b1);
-        const b2 = new THREE.Mesh(braceGeo, braceMat);
-        b2.position.set(0.81, 3.2, 0);
-        b2.rotation.x = -Math.PI / 4;
-        group.add(b2);
-
-        // Top Deck Protective Mantlets / Crenelated Parapets (front & sides)
-        const leftMantlet = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.1, 0.8, 1.8), getSharedMaterial(0x3e2723));
-        leftMantlet.position.set(-0.85, 6.4, 0);
-        group.add(leftMantlet);
-
-        const rightMantlet = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.1, 0.8, 1.8), getSharedMaterial(0x3e2723));
-        rightMantlet.position.set(0.85, 6.4, 0);
-        group.add(rightMantlet);
+        const stStaticMesh = new THREE.Mesh(_mergedMeshGeoCache[stKey], getSharedVertexColorMaterial());
+        stStaticMesh.castShadow = true;
+        group.add(stStaticMesh);
 
         // Front Assault Drawbridge / Gangplank Group (pivoting forward from y = 6.0)
         const gangplankGroup = new THREE.Group();
@@ -1674,12 +1705,6 @@ function buildEntityMesh(entity) {
         gangplankGroup.add(plankMesh);
 
         group.add(gangplankGroup);
-
-        // Faction Pennants / Banners on top corner posts
-        const bannerColor = entity.faction === "red" ? 0xb71c1c : 0x1565c0;
-        const banner = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.04, 0.6, 0.9), getSharedMaterial(bannerColor));
-        banner.position.set(0.8, 6.7, -0.4);
-        group.add(banner);
     }
     if (BUILDING_TYPES[entity.type] && entity.type !== "wall_column" && entity.type !== "gatehouse" && entity.type !== "keep") {
         const config = BUILDING_TYPES[entity.type];
@@ -1712,106 +1737,133 @@ function buildEntityMesh(entity) {
             }
         });
     }
+    setMeshUserDataRef(group, "entity", entity);
+    const animRefs = {
+        weaponGroup: null,
+        loadedArrow: null,
+        bowString: null,
+        loadedBolt: null,
+        ramBeam: null,
+        catapultArmGroup: null,
+        ballistaBow: null,
+        spyBody: null
+    };
+    for (let i = 0; i < group.children.length; i++) {
+        const c = group.children[i];
+        if (c.name === "weaponGroup") {
+            animRefs.weaponGroup = c;
+            for (let j = 0; j < c.children.length; j++) {
+                const sub = c.children[j];
+                if (sub.children) {
+                    for (let k = 0; k < sub.children.length; k++) {
+                        const leaf = sub.children[k];
+                        if (leaf.name === "loadedArrow") animRefs.loadedArrow = leaf;
+                        else if (leaf.name === "bowString") animRefs.bowString = leaf;
+                        else if (leaf.name === "loadedBolt") animRefs.loadedBolt = leaf;
+                    }
+                }
+            }
+        } else if (c.name === "ramBeam") {
+            animRefs.ramBeam = c;
+        } else if (c.name === "catapultArmGroup") {
+            animRefs.catapultArmGroup = c;
+        } else if (c.name === "ballistaBow") {
+            animRefs.ballistaBow = c;
+        } else if (c.name === "spyBody") {
+            animRefs.spyBody = c;
+        }
+    }
+    setMeshUserDataRef(group, "_animRefs", animRefs);
+    if (entity.type === "wall_column" || entity.type === "gatehouse" || entity.type === "keep" || entity.type === "wall_ramp" || entity.type === "tower_tile") {
+        window.__raycastStructuresDirty = true;
+    }
+    if (entity.baseSpeed === 0 && !entity.isPlanned) {
+        entity._staticQueued = false;
+        enqueuePendingStaticEntity(entity);
+    }
     return group;
 }
 // --- WEAPON MESH BUILDER ---
 function buildWeaponMesh(weaponType) {
     if (!weaponType) return null;
     const wGroup = new THREE.Group();
+    if (_mergedWeaponGeoCache[weaponType]) {
+        wGroup.add(new THREE.Mesh(_mergedWeaponGeoCache[weaponType], getSharedVertexColorMaterial({ metalness: 0.4, roughness: 0.5 })));
+        return wGroup;
+    }
     const woodMat = getSharedMaterial(0x5d4037, {roughness: 0.9});
     const steelMat = getSharedMaterial(0xcfd8dc, {metalness: 0.85});
     switch(weaponType) {
         case "Spear": {
-            const shaft = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.02, 0.02, 2.5, 5), woodMat);
-            shaft.rotation.x = Math.PI / 2;
-            shaft.position.z = 0.5;
-            wGroup.add(shaft);
-            const head = new THREE.Mesh(getSharedGeo('ConeGeometry', 0.08, 0.4, 5), steelMat);
-            head.rotation.x = Math.PI / 2;
-            head.position.z = 1.85;
-            wGroup.add(head);
+            _mergedWeaponGeoCache[weaponType] = mergeStaticGeometries([
+                { geometry: getSharedGeo('CylinderGeometry', 0.02, 0.02, 2.5, 5), position: [0, 0, 0.5], rotation: [Math.PI / 2, 0, 0], color: 0x5d4037 },
+                { geometry: getSharedGeo('ConeGeometry', 0.08, 0.4, 5), position: [0, 0, 1.85], rotation: [Math.PI / 2, 0, 0], color: 0xcfd8dc }
+            ]);
+            wGroup.add(new THREE.Mesh(_mergedWeaponGeoCache[weaponType], getSharedVertexColorMaterial({ metalness: 0.4, roughness: 0.5 })));
             break;
         }
         case "Pike": {
-            const shaft = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.015, 0.015, 4.2, 5), woodMat);
-            shaft.rotation.x = Math.PI / 2;
-            shaft.position.z = 1.3;
-            wGroup.add(shaft);
-            const head = new THREE.Mesh(getSharedGeo('ConeGeometry', 0.06, 0.5, 5), steelMat);
-            head.rotation.x = Math.PI / 2;
-            head.position.z = 3.5;
-            wGroup.add(head);
+            _mergedWeaponGeoCache[weaponType] = mergeStaticGeometries([
+                { geometry: getSharedGeo('CylinderGeometry', 0.015, 0.015, 4.2, 5), position: [0, 0, 1.3], rotation: [Math.PI / 2, 0, 0], color: 0x5d4037 },
+                { geometry: getSharedGeo('ConeGeometry', 0.06, 0.5, 5), position: [0, 0, 3.5], rotation: [Math.PI / 2, 0, 0], color: 0xcfd8dc }
+            ]);
+            wGroup.add(new THREE.Mesh(_mergedWeaponGeoCache[weaponType], getSharedVertexColorMaterial({ metalness: 0.4, roughness: 0.5 })));
             break;
         }
         case "Halberd": {
-            const shaft = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.025, 0.025, 2.6, 5), woodMat);
-            shaft.rotation.x = Math.PI / 2;
-            shaft.position.z = 0.6;
-            wGroup.add(shaft);
-            const headGroup = new THREE.Group();
-            headGroup.position.set(0, 0, 1.8);
-            headGroup.rotation.x = Math.PI / 2;
-            const tip = new THREE.Mesh(getSharedGeo('ConeGeometry', 0.07, 0.4, 4), steelMat);
-            tip.position.y = 0.2;
-            headGroup.add(tip);
-            const blade = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.24, 0.28, 0.03), steelMat);
-            blade.position.set(0.14, 0, 0);
-            headGroup.add(blade);
-            wGroup.add(headGroup);
+            const headMat = new THREE.Matrix4().makeTranslation(0, 0, 1.8).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
+            _mergedWeaponGeoCache[weaponType] = mergeStaticGeometries([
+                { geometry: getSharedGeo('CylinderGeometry', 0.025, 0.025, 2.6, 5), position: [0, 0, 0.6], rotation: [Math.PI / 2, 0, 0], color: 0x5d4037 },
+                { geometry: getSharedGeo('ConeGeometry', 0.07, 0.4, 4), matrix: headMat.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0.2, 0)), color: 0xcfd8dc },
+                { geometry: getSharedGeo('BoxGeometry', 0.24, 0.28, 0.03), matrix: headMat.clone().multiply(new THREE.Matrix4().makeTranslation(0.14, 0, 0)), color: 0xcfd8dc }
+            ]);
+            wGroup.add(new THREE.Mesh(_mergedWeaponGeoCache[weaponType], getSharedVertexColorMaterial({ metalness: 0.4, roughness: 0.5 })));
             break;
         }
         case "Poleaxe": {
-            const shaft = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.028, 0.028, 2.1, 5), woodMat);
-            shaft.rotation.x = Math.PI / 2;
-            shaft.position.z = 0.45;
-            wGroup.add(shaft);
-            const headGroup = new THREE.Group();
-            headGroup.position.set(0, 0, 1.45);
-            headGroup.rotation.x = Math.PI / 2;
-            const blade = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.2, 0.24, 0.05), steelMat);
-            blade.position.set(0.12, 0, 0);
-            headGroup.add(blade);
-            const hammer = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.1, 0.12, 0.1), steelMat);
-            hammer.position.set(-0.08, 0, 0);
-            headGroup.add(hammer);
-            wGroup.add(headGroup);
+            const headMat = new THREE.Matrix4().makeTranslation(0, 0, 1.45).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
+            _mergedWeaponGeoCache[weaponType] = mergeStaticGeometries([
+                { geometry: getSharedGeo('CylinderGeometry', 0.028, 0.028, 2.1, 5), position: [0, 0, 0.45], rotation: [Math.PI / 2, 0, 0], color: 0x5d4037 },
+                { geometry: getSharedGeo('BoxGeometry', 0.2, 0.24, 0.05), matrix: headMat.clone().multiply(new THREE.Matrix4().makeTranslation(0.12, 0, 0)), color: 0xcfd8dc },
+                { geometry: getSharedGeo('BoxGeometry', 0.1, 0.12, 0.1), matrix: headMat.clone().multiply(new THREE.Matrix4().makeTranslation(-0.08, 0, 0)), color: 0xcfd8dc }
+            ]);
+            wGroup.add(new THREE.Mesh(_mergedWeaponGeoCache[weaponType], getSharedVertexColorMaterial({ metalness: 0.4, roughness: 0.5 })));
             break;
         }
         case "Axe": {
-            const shaft = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.03, 0.03, 1.0, 5), woodMat);
-            shaft.position.y = 0.2;
-            wGroup.add(shaft);
-            const blade = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.22, 0.2, 0.03), steelMat);
-            blade.position.set(0.12, 0.5, 0);
-            wGroup.add(blade);
+            _mergedWeaponGeoCache[weaponType] = mergeStaticGeometries([
+                { geometry: getSharedGeo('CylinderGeometry', 0.03, 0.03, 1.0, 5), position: [0, 0.2, 0], color: 0x5d4037 },
+                { geometry: getSharedGeo('BoxGeometry', 0.22, 0.2, 0.03), position: [0.12, 0.5, 0], color: 0xcfd8dc }
+            ]);
+            wGroup.add(new THREE.Mesh(_mergedWeaponGeoCache[weaponType], getSharedVertexColorMaterial({ metalness: 0.4, roughness: 0.5 })));
             break;
         }
         case "Sword": {
-            const blade = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.06, 1.1, 0.015), steelMat);
-            blade.position.y = 0.55;
-            wGroup.add(blade);
-            const guard = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.24, 0.05, 0.04), steelMat);
-            guard.position.y = 0.05;
-            wGroup.add(guard);
-            const grip = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.025, 0.025, 0.2, 5), woodMat);
-            grip.position.y = -0.08;
-            wGroup.add(grip);
+            _mergedWeaponGeoCache[weaponType] = mergeStaticGeometries([
+                { geometry: getSharedGeo('BoxGeometry', 0.06, 1.1, 0.015), position: [0, 0.55, 0], color: 0xcfd8dc },
+                { geometry: getSharedGeo('BoxGeometry', 0.24, 0.05, 0.04), position: [0, 0.05, 0], color: 0xcfd8dc },
+                { geometry: getSharedGeo('CylinderGeometry', 0.025, 0.025, 0.2, 5), position: [0, -0.08, 0], color: 0x5d4037 }
+            ]);
+            wGroup.add(new THREE.Mesh(_mergedWeaponGeoCache[weaponType], getSharedVertexColorMaterial({ metalness: 0.4, roughness: 0.5 })));
             break;
         }
         case "Mace": {
-            const grip = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.03, 0.03, 1.0, 5), woodMat);
-            grip.position.y = 0.2;
-            wGroup.add(grip);
-            const head = new THREE.Mesh(getSharedGeo('SphereGeometry', 0.15, 6, 6), steelMat);
-            head.position.y = 0.7;
-            wGroup.add(head);
+            const maceParts = [
+                { geometry: getSharedGeo('CylinderGeometry', 0.03, 0.03, 1.0, 5), position: [0, 0.2, 0], color: 0x5d4037 },
+                { geometry: getSharedGeo('SphereGeometry', 0.15, 6, 6), position: [0, 0.7, 0], color: 0xcfd8dc }
+            ];
+            const spGeo = getSharedGeo('ConeGeometry', 0.04, 0.1, 4);
             for (let i = 0; i < 6; i++) {
-                const sp = new THREE.Mesh(getSharedGeo('ConeGeometry', 0.04, 0.1, 4), steelMat);
                 const angle = (i / 6) * Math.PI * 2;
-                sp.position.set(Math.cos(angle) * 0.15, 0.7, Math.sin(angle) * 0.15);
-                sp.rotation.z = angle - Math.PI / 2;
-                wGroup.add(sp);
+                maceParts.push({
+                    geometry: spGeo,
+                    position: [Math.cos(angle) * 0.15, 0.7, Math.sin(angle) * 0.15],
+                    rotation: [0, 0, angle - Math.PI / 2],
+                    color: 0xcfd8dc
+                });
             }
+            _mergedWeaponGeoCache[weaponType] = mergeStaticGeometries(maceParts);
+            wGroup.add(new THREE.Mesh(_mergedWeaponGeoCache[weaponType], getSharedVertexColorMaterial({ metalness: 0.4, roughness: 0.5 })));
             break;
         }
         case "Short Bow": {
@@ -1903,18 +1955,16 @@ function buildWeaponMesh(weaponType) {
 }
 // --- CONVERT PEASANT TO SOLDIER MESH ---
 function updateUnitToSoldierMesh(entity) {
-    if (entity.mesh) { scene.remove(entity.mesh); disposeHierarchy(entity.mesh); }
+    if (entity.mesh) {
+        if (entity.selectionRing) entity.mesh.remove(entity.selectionRing);
+        scene.remove(entity.mesh);
+        disposeHierarchy(entity.mesh);
+    }
     entity.mesh = buildEntityMesh(entity);
     entity.mesh.position.set(entity.x, entity.y, entity.z);
     scene.add(entity.mesh);
-    const ringGeo = new THREE.RingGeometry(entity.radius * 1.25, entity.radius * 1.35, 16);
-    ringGeo.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({
-        color: entity.faction === localFaction ? 0x00ff00 : 0xff0000,
-        side: THREE.DoubleSide,
-        visible: selectedEntities.includes(entity)
-    });
-    entity.selectionRing = new THREE.Mesh(ringGeo, ringMat);
-    entity.selectionRing.position.y = 0.05;
-    entity.mesh.add(entity.selectionRing);
+    if (entity.selectionRing) {
+        entity.mesh.add(entity.selectionRing);
+        entity.selectionRing.visible = selectedEntities.includes(entity);
+    }
 }

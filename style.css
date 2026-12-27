@@ -192,6 +192,24 @@ body, html {
     gap: 15px;
     padding: 15px;
     z-index: 5;
+    contain: layout style;
+}
+
+#perf-overlay {
+    position: fixed;
+    top: 8px;
+    right: 8px;
+    background: rgba(12, 12, 18, 0.8);
+    color: #d8ffd8;
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.35;
+    border: 1px solid rgba(120, 200, 120, 0.35);
+    pointer-events: none;
+    z-index: 2000;
+    white-space: pre;
 }
 
 #selection-panel {

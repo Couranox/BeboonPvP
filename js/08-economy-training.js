@@ -2,15 +2,16 @@
 function processSoldierQueue(activePeasants) {
     const factions = ["red", "blue"];
     factions.forEach(faction => {
+        const sq = soldierTrainingQueue[faction];
+        if (!sq || sq.length === 0) return;
         let idlePeasants = activePeasants.filter(p => p.faction === faction && (p.state === "wander" || p.state === "going_home" || p.state === "idle"));
         if (idlePeasants.length === 0) {
             idlePeasants = activePeasants.filter(p => p.faction === faction && p.state === "repairing");
         }
         if (idlePeasants.length === 0) return;
-        const sq = soldierTrainingQueue[faction];
         while (sq && sq.length > 0 && idlePeasants.length > 0) {
             const order = sq[0];
-            const b = entities.find(e => e.id === order.barracksId);
+            const b = getEntityById(order.barracksId);
             if (b && b.state !== "dead") {
                 let bestDist = Infinity;
                 let bestIdx = -1;
@@ -79,10 +80,10 @@ function convertPeasantToSiegeUnit(peasant, shop) {
         for (let off of testOffsets) {
             const tx = shop.x + off.dx;
             const tz = shop.z + off.dz;
-            const gx = Math.floor(tx) + 150;
-            const gz = Math.floor(tz) + 150;
-            if (gx >= 0 && gx < 300 && gz >= 0 && gz < 300) {
-                const idx = gz * 300 + gx;
+            const gx = Math.floor(tx) + MAP_HALF_W;
+            const gz = Math.floor(tz) + MAP_HALF_H;
+            if (gx >= 0 && gx < MAP_WIDTH && gz >= 0 && gz < MAP_HEIGHT) {
+                const idx = gz * MAP_WIDTH + gx;
                 if (!pathGrid[idx]) {
                     spawnX = tx;
                     spawnZ = tz;
@@ -99,14 +100,14 @@ function convertPeasantToSiegeUnit(peasant, shop) {
                 for (let ox = -r; ox <= r; ox++) {
                     for (let oz = -r; oz <= r; oz++) {
                         if (Math.abs(ox) !== r && Math.abs(oz) !== r) continue;
-                        const gx = Math.floor(shop.x + ox) + 150;
-                        const gz = Math.floor(shop.z + oz) + 150;
-                        if (gx >= 1 && gx < 299 && gz >= 1 && gz < 299) {
+                        const gx = Math.floor(shop.x + ox) + MAP_HALF_W;
+                        const gz = Math.floor(shop.z + oz) + MAP_HALF_H;
+                        if (gx >= 1 && gx < MAP_MAX_X && gz >= 1 && gz < MAP_MAX_Z) {
                             let spaceClear = true;
                             // Check a 2x2 area to ensure it fits the siege unit
                             for (let cx = 0; cx <= 1; cx++) {
                                 for (let cz = 0; cz <= 1; cz++) {
-                                    const cidx = (gz + cz) * 300 + (gx + cx);
+                                    const cidx = (gz + cz) * MAP_WIDTH + (gx + cx);
                                     if (pathGrid[cidx]) {
                                         spaceClear = false;
                                         break;
@@ -115,8 +116,8 @@ function convertPeasantToSiegeUnit(peasant, shop) {
                                 if (!spaceClear) break;
                             }
                             if (spaceClear) {
-                                const px = gx - 150 + 0.5;
-                                const pz = gz - 150 + 0.5;
+                                const px = gx - MAP_HALF_W + 0.5;
+                                const pz = gz - MAP_HALF_H + 0.5;
                                 const distSq = ox*ox + oz*oz;
                                 if (distSq < bestDist) {
                                     bestDist = distSq;
@@ -160,6 +161,9 @@ function convertPeasantToSiegeUnit(peasant, shop) {
         const spawnY = getTerrainHeight(spawnX, spawnZ);
         let siegeTypeStr = order.type === "SiegeTower" ? "siege_tower" : ("siege_" + order.type.toLowerCase());
         let siegeEnt = createEntity(siegeTypeStr, shop.faction, spawnX, spawnZ);
+        if (shop.faction === localFaction && typeof playSfxAt === "function") {
+            playSfxAt("siege_trained", spawnX, spawnZ);
+        }
         if (order.type === "Ballista" || order.type === "Catapult" || order.type === "Trebuchet" || order.type === "Ram" || order.type === "Mangonel") {
             siegeEnt.weapon = order.type;
         } else if (order.type === "SiegeTower") {
@@ -219,17 +223,17 @@ function convertPeasantToSiegeUnit(peasant, shop) {
 function processSiegeQueue(activePeasants) {
     const factions = ["red", "blue"];
     factions.forEach(faction => {
+        const sq = siegeTrainingQueue[faction];
+        if (!sq || sq.length === 0) return;
         let idlePeasants = activePeasants.filter(p => p.faction === faction && (p.state === "wander" || p.state === "going_home" || p.state === "idle"));
         if (idlePeasants.length === 0) {
             idlePeasants = activePeasants.filter(p => p.faction === faction && p.state === "repairing");
         }
         if (idlePeasants.length === 0) return;
-        const sq = siegeTrainingQueue[faction];
-        if (!sq || sq.length === 0) return;
         for (let i = 0; i < sq.length; i++) {
             if (idlePeasants.length === 0) break;
             const order = sq[i];
-            const b = entities.find(e => e.id === order.shopId);
+            const b = getEntityById(order.shopId);
             if (b && b.state !== "dead") {
                 while (idlePeasants.length > 0 && (order.peasantsDispatched || 0) < order.peasantsNeeded) {
                     let bestDist = Infinity;
@@ -269,7 +273,16 @@ function processConstructionQueue(activePeasants, keeps, filterFn = null) {
             idlePeasants = activePeasants.filter(p => p.faction === faction && p.state === "repairing");
         }
         if (idlePeasants.length === 0) return;
-        const planned = entities.filter(e => e.faction === faction && e.isPlanned && e.state !== "dead" && !e.isUnreachable && !e.isZzz && e.type !== "tower_tile" && (!filterFn || filterFn(e)));
+        const plannedSrc = (window.__gameStateCache && window.__gameStateCache._tick === simTick)
+            ? window.__gameStateCache.plannedBuildings
+            : entities;
+        const planned = [];
+        for (let i = 0; i < plannedSrc.length; i++) {
+            const e = plannedSrc[i];
+            if (e.faction === faction && e.isPlanned && e.state !== "dead" && !e.isUnreachable && !e.isZzz && e.type !== "tower_tile" && (!filterFn || filterFn(e))) {
+                planned.push(e);
+            }
+        }
         if (planned.length === 0) return;
         let needsWork = [];
         let currentlyCarriedMap = buildCarriedMap(faction);
@@ -282,6 +295,15 @@ function processConstructionQueue(activePeasants, keeps, filterFn = null) {
         });
         if (needsWork.length === 0) return;
         const keep = keeps.find(k => k.faction === faction && !k.isPlanned);
+        if (keep && needsWork.length > 1) {
+            for (let i = 0; i < needsWork.length; i++) {
+                const nb = needsWork[i].b;
+                if (nb.type === "wall_column") {
+                    nb._qSortRDist = Math.round(Math.hypot(nb.x - keep.x, nb.z - keep.z));
+                    nb._qSortAng = Math.atan2(nb.z - keep.z, nb.x - keep.x);
+                }
+            }
+        }
         needsWork.sort((a, b) => {
             const getCat = (e) => {
                 if (e.type === "house") return 20; // Highest priority
@@ -297,14 +319,8 @@ function processConstructionQueue(activePeasants, keeps, filterFn = null) {
             const cB = getCat(b.b);
             if (cA !== cB) return cB - cA;
             if (a.b.type === "wall_column" && b.b.type === "wall_column" && keep) {
-                let dA = Math.hypot(a.b.x - keep.x, a.b.z - keep.z);
-                let dB = Math.hypot(b.b.x - keep.x, b.b.z - keep.z);
-                let rA = Math.round(dA);
-                let rB = Math.round(dB);
-                if (rA !== rB) return rB - rA;
-                let angA = Math.atan2(a.b.z - keep.z, a.b.x - keep.x);
-                let angB = Math.atan2(b.b.z - keep.z, b.b.x - keep.x);
-                return angA - angB;
+                if (a.b._qSortRDist !== b.b._qSortRDist) return b.b._qSortRDist - a.b._qSortRDist;
+                return a.b._qSortAng - b.b._qSortAng;
             }
             const idxA = a.b.commandIndex || 0;
             const idxB = b.b.commandIndex || 0;
@@ -316,6 +332,16 @@ function processConstructionQueue(activePeasants, keeps, filterFn = null) {
             }
             return 0;
         });
+        const stoneWallTasks = [];
+        const woodWallTasks = [];
+        for (let ni = 0; ni < needsWork.length; ni++) {
+            const nw = needsWork[ni];
+            if (nw.unassignedCost > 0 && (nw.b.type === "wall_column" || nw.b.type === "gatehouse" || nw.b.type === "wall_ramp")) {
+                const nwType = nw.b.material || "stone";
+                if (nwType === "stone") stoneWallTasks.push(nw);
+                else woodWallTasks.push(nw);
+            }
+        }
         for (let task of needsWork) {
             if (idlePeasants.length === 0) break;
             let b = task.b;
@@ -324,12 +350,7 @@ function processConstructionQueue(activePeasants, keeps, filterFn = null) {
             let rType = b.material || ((b.type === "wall_column" || b.type === "gatehouse" || b.type === "wall_ramp") ? "stone" : "wood");
             let nearbyWallTasks = null;
             if (b.type === "wall_column" || b.type === "gatehouse" || b.type === "wall_ramp") {
-                nearbyWallTasks = needsWork.filter(nw => {
-                    if (nw.unassignedCost <= 0) return false;
-                    if (nw.b.type !== "wall_column" && nw.b.type !== "gatehouse" && nw.b.type !== "wall_ramp") return false;
-                    let nwType = nw.b.material || ((nw.b.type === "wall_column" || nw.b.type === "gatehouse" || nw.b.type === "wall_ramp") ? "stone" : "wood");
-                    return nwType === rType;
-                });
+                nearbyWallTasks = (rType === "stone") ? stoneWallTasks : woodWallTasks;
             }
             while (unassigned > 0 && idlePeasants.length > 0) {
                 let bestDist = Infinity;
@@ -411,7 +432,10 @@ function processConstructionQueue(activePeasants, keeps, filterFn = null) {
     });
 }
 function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
-    const keeps = buildings.filter(e => e.type === "keep" && !e.isPlanned);
+    const gsc = (window.__gameStateCache && window.__gameStateCache._tick === simTick) ? window.__gameStateCache : null;
+    const keeps = gsc
+        ? [gsc.redKeep, gsc.blueKeep].filter(k => k && !k.isPlanned && k.state !== "dead")
+        : buildings.filter(e => e.type === "keep" && !e.isPlanned);
     const activePeasants = activeUnits.filter(e => e.type === "peasant");
     
     const workersByBuilding = new Map();
@@ -423,14 +447,14 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
     });
     activePeasants.forEach(p => {
         if (p.isWagon) {
-            const wagonTotal = p.wagon ? Object.values(p.wagon).reduce((s, v) => s + v, 0) : 0;
+            const wagonTotal = sumObjectValues(p.wagon);
             if (p.state === "wander" || p.state === "idle") {
                 if (wagonTotal === 0) {
                     revertWagonToPeasant(p);
                 } else {
                     let hasKeepGoods = false;
                     for (let key in p.wagon) {
-                        if (["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem"].includes(key) && p.wagon[key] > 0) hasKeepGoods = true;
+                        if (["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem", "fine_wares"].includes(key) && p.wagon[key] > 0) hasKeepGoods = true;
                     }
                     p.state = "wagon_delivering";
                     p.deliveryPhase = hasKeepGoods ? 0 : 1;
@@ -450,7 +474,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                 if (p.deliveryPhase === 0) {
                     const keep = keeps.find(k => k.faction === p.faction);
                     if (keep && Math.hypot(keep.x - p.x, keep.z - p.z) <= 6.0) {
-                        ["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem"].forEach(res => {
+                        ["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem", "fine_wares"].forEach(res => {
                             if (p.wagon && p.wagon[res] > 0) {
                                 if (isEconomyFaction(p.faction)) getFactionResources(p.faction)[res] += p.wagon[res];
                                 spawnFloatingText("+" + p.wagon[res] + " " + res.toUpperCase(), keep.x, keep.y + 4.0, keep.z, 0xffffff);
@@ -509,7 +533,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                                 scene.remove(p.mesh);
                                 disposeHierarchy(p.mesh);
                             }
-                            p.mesh = buildWagonMesh(false, p.faction);
+                            p.mesh = buildWagonMesh(false, p.faction, p);
                             if (p.selectionRing) p.mesh.add(p.selectionRing);
                             scene.add(p.mesh);
                         }
@@ -533,7 +557,8 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                     if (keep) p.targetPosition = new THREE.Vector3(keep.x, getTerrainHeight(keep.x, keep.z), keep.z);
                 }
             } else if (p.craftedItem) {
-                const targetDrop = findNearestMilitaryDropoff(p.x, p.z, p.faction) || keeps.find(k => k.faction === p.faction);
+                const isLuxuryCraft = ["Premium Food", "Brew", "Furniture", "Gem", "Fine Wares"].includes(p.craftedItem);
+                const targetDrop = (isLuxuryCraft ? findNearestDropoff(p.x, p.z, p.faction) : findNearestMilitaryDropoff(p.x, p.z, p.faction)) || keeps.find(k => k.faction === p.faction);
                 if (targetDrop) {
                     p.targetBuilding = targetDrop;
                     p.targetPosition = new THREE.Vector3(targetDrop.x, getTerrainHeight(targetDrop.x, targetDrop.z), targetDrop.z);
@@ -596,32 +621,52 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
             p.path = null;
         }
     });
-    buildings.forEach(b => {
+    const econBuildingsList = gsc ? gsc.econBuildings : buildings;
+    econBuildingsList.forEach(b => {
         if (b.state === "dead" || b.type === "tree" || b.type === "gold" || b.type === "iron" || b.type === "stone" || b.baseSpeed > 0) return;
         // Skip inert buildings that are fully constructed (they don't need reachability or workflow updates)
         if (!b.isPlanned && (b.type === "wall_column" || b.type === "wall_ramp" || b.type === "gatehouse" || b.type === "house" || b.type === "keep")) return;
         // 0. REACHABILITY CHECK
-        const bx = Math.max(0, Math.min(299, Math.round(b.x) + 150));
-        const bz = Math.max(0, Math.min(299, Math.round(b.z) + 150));
-        let isReachable = false;
+        const bx = Math.max(0, Math.min(MAP_MAX_X, Math.round(b.x) + MAP_HALF_W));
+        const bz = Math.max(0, Math.min(MAP_MAX_Z, Math.round(b.z) + MAP_HALF_H));
         const bRadius = b.dimX ? Math.max(b.dimX, b.dimZ) / 2 : (b.radius || 0.5);
-        const maxPathDist = bRadius + 1.2;
-        const checkRad = Math.ceil(maxPathDist);
-        for (let ox = -checkRad; ox <= checkRad && !isReachable; ox++) {
-            for (let oz = -checkRad; oz <= checkRad && !isReachable; oz++) {
-                if (ox * ox + oz * oz <= maxPathDist * maxPathDist) {
-                    const cx = bx + ox;
-                    const cz = bz + oz;
-                    if (cx >= 0 && cx < 300 && cz >= 0 && cz < 300) {
-                        const rId = regionGrid[cz * 300 + cx];
-                        if (isRegionReachableForFaction(rId, b.faction)) isReachable = true;
+        const rVer = window.__regionGridVersion || 0;
+        let isReachable = false;
+        if (
+            b._reachCacheVer === rVer &&
+            b._reachCacheBx === bx &&
+            b._reachCacheBz === bz &&
+            b._reachCacheRad === bRadius &&
+            b._reachCacheFac === b.faction
+        ) {
+            isReachable = b._cachedReachable;
+        } else {
+            const isWallReachType = (b.type === "wall_column" || b.type === "wall_ramp" || b.type === "gatehouse" || b.type === "tower");
+            const maxPathDist = bRadius + (isWallReachType ? 4.7 : 1.2);
+            const checkRad = Math.ceil(maxPathDist);
+            for (let ox = -checkRad; ox <= checkRad && !isReachable; ox++) {
+                for (let oz = -checkRad; oz <= checkRad && !isReachable; oz++) {
+                    if (ox * ox + oz * oz <= maxPathDist * maxPathDist) {
+                        const cx = bx + ox;
+                        const cz = bz + oz;
+                        if (cx >= 0 && cx < MAP_WIDTH && cz >= 0 && cz < MAP_HEIGHT) {
+                            const rId = regionGrid[cz * MAP_WIDTH + cx];
+                            if (isRegionReachableForFaction(rId, b.faction)) isReachable = true;
+                        }
                     }
                 }
             }
+            b._reachCacheVer = rVer;
+            b._reachCacheBx = bx;
+            b._reachCacheBz = bz;
+            b._reachCacheRad = bRadius;
+            b._reachCacheFac = b.faction;
+            b._cachedReachable = isReachable;
         }
         if (!isReachable) {
             if (!b.isUnreachable) {
                 b.isUnreachable = true;
+                if (b.isPlanned && typeof window.invalidatePlannedWallsCache === "function") window.invalidatePlannedWallsCache(b.faction);
                 if (b.mesh) {
                     b.mesh.traverse(c => {
                         if (c.isMesh && c.material) {
@@ -640,6 +685,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
         } else {
             if (b.isUnreachable) {
                 b.isUnreachable = false;
+                if (b.isPlanned && typeof window.invalidatePlannedWallsCache === "function") window.invalidatePlannedWallsCache(b.faction);
                 if (b.mesh) {
                     b.mesh.traverse(c => {
                         if (c.isMesh && c.material) {
@@ -720,7 +766,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                     let arrived = dist <= (drop.radius || 3.0) + 2.0;
                     if (arrived) {
                         if (drop.type === "loadhouse") {
-                            let currentStorage = Object.values(drop.storage || {}).reduce((a,b)=>a+b,0);
+                            let currentStorage = sumObjectValues(drop.storage);
                             if (currentStorage >= 200) {
                                 farmer.targetBuilding = null; // invalid on arrival, loop will re-seek next frame
                                 return;
@@ -795,7 +841,10 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                 } else if (woodcutter.state === "chopping") {
                     woodcutter.workTimer += deltaTime;
                     woodcutter.cooldownTimer = (woodcutter.cooldownTimer || 0) + deltaTime;
-                    if (woodcutter.cooldownTimer > 1.0) woodcutter.cooldownTimer = 0;
+                    if (woodcutter.cooldownTimer > 1.0) {
+                        woodcutter.cooldownTimer = 0;
+                        if (typeof playSfxAt === "function") playSfxAt("chop_wood", woodcutter.x, woodcutter.z);
+                    }
                     if (woodcutter.workTimer >= 3.0) { // 3s to chop
                         if (woodcutter.targetTree && woodcutter.targetTree.state !== "dead") {
                             triggerDeath(woodcutter.targetTree, null); // chop down tree
@@ -845,7 +894,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                     let arrived = dist <= (drop.radius || 3.0) + 2.0;
                     if (arrived) {
                         if (drop.type === "loadhouse") {
-                            let currentStorage = Object.values(drop.storage || {}).reduce((a,b)=>a+b,0);
+                            let currentStorage = sumObjectValues(drop.storage);
                             if (currentStorage >= 200) {
                                 woodcutter.targetBuilding = null;
                                 return;
@@ -908,6 +957,11 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
             // If at least 2/3 miners present, run mining timer
             if (minersPresentCount >= 2) {
                 b.workTimer = (b.workTimer || 0) + deltaTime;
+                b._mineSfxTimer = (b._mineSfxTimer || 0) + deltaTime;
+                if (b._mineSfxTimer >= 1.2) {
+                    b._mineSfxTimer = 0;
+                    if (typeof playSfxAt === "function") playSfxAt("mine_hit", b.x, b.z);
+                }
                 let mineTime = 20.0;
                 if (b.mineResourceType === "stone") mineTime = 13.33333; // +50% speed
                 else if (b.mineResourceType === "gold") mineTime = 6.66666; // +200% speed
@@ -944,7 +998,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                     let arrived = dist <= (drop.radius || 3.0) + 2.0;
                     if (arrived) {
                         if (drop.type === "loadhouse") {
-                            let currentStorage = Object.values(drop.storage || {}).reduce((a,b)=>a+b,0);
+                            let currentStorage = sumObjectValues(drop.storage);
                             if (currentStorage >= 200) {
                                 trans.targetBuilding = null;
                                 return;
@@ -980,7 +1034,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
         }
         // 4. STABLES WORKFLOW (Passive Capacity - No worker logic needed)
         // 5. WEAPON WORKSHOP WORKFLOWS
-        if (["poleturner", "gruntshop", "blacksmith", "fletcher", "knightarms", "tailor", "armorer", "stables", "bakery", "brewery", "carpenter", "jeweler"].includes(b.type)) {
+        if (["poleturner", "gruntshop", "blacksmith", "fletcher", "knightarms", "tailor", "armorer", "stables", "bakery", "brewery", "carpenter", "jeweler", "whitesmith"].includes(b.type)) {
             let worker = (workersByBuilding.get(b) || []).find(p => ["shop_worker", "worker_fetching", "worker_returning_to_shop", "worker_crafting", "worker_delivering_item"].includes(p.state) && p.workerBuilding === b);
             if (!worker) {
                 const candidate = popNearestIdlePeasant(idlePeasantPool, b.x, b.z);
@@ -1098,7 +1152,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                 } else if (worker.state === "worker_crafting") {
                     worker.workTimer += deltaTime;
                     if (GameRNG.vfx.next() < deltaTime * 5) {
-                        if (b.type !== "carpenter" && b.type !== "jeweler") {
+                        if (b.type !== "carpenter" && b.type !== "jeweler" && b.type !== "whitesmith") {
                             let sx = b.x;
                             let sz = b.z;
                             let sy = b.y + 4.0;
@@ -1116,7 +1170,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                     if (worker.workTimer >= activeProd.time) {
                         // Craft complete! Find nearest dropoff
                             let drop = null;
-                            if (activeProd.type === "premium_food" || activeProd.type === "brew" || activeProd.type === "furniture" || activeProd.type === "gem") {
+                            if (activeProd.type === "premium_food" || activeProd.type === "brew" || activeProd.type === "furniture" || activeProd.type === "gem" || activeProd.type === "fine_wares") {
                                 drop = findNearestDropoff(worker.x, worker.z, worker.faction);
                             } else {
                                 drop = findNearestMilitaryDropoff(worker.x, worker.z, worker.faction);
@@ -1129,7 +1183,8 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                                 const isFurniture = activeProd.name === "Furniture";
                                 const isGem = activeProd.name === "Gem";
                                 const isBrew = activeProd.name === "Brew";
-                                const yieldAmt = isFurniture ? 10 : (isGem ? 1 : (isBrew ? 20 : (activeProd.name === "Premium Food" ? 20 : 1)));
+                                const isFineWares = activeProd.name === "Fine Wares";
+                                const yieldAmt = isFurniture ? 10 : (isGem ? 1 : ((isBrew || isFineWares || activeProd.name === "Premium Food") ? 20 : 1));
                                 worker.payloadAmount = yieldAmt;
                                 worker.payloadResource = activeProd.name;
                                 worker.path = null;
@@ -1144,7 +1199,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                     }
                 } else if (worker.state === "worker_delivering_item") {
                     if (!worker.targetBuilding || worker.targetBuilding.state === "dead") {
-                        if (worker.craftedItem === "Premium Food" || worker.craftedItem === "Brew" || worker.craftedItem === "Furniture" || worker.craftedItem === "Gem") {
+                        if (worker.craftedItem === "Premium Food" || worker.craftedItem === "Brew" || worker.craftedItem === "Furniture" || worker.craftedItem === "Gem" || worker.craftedItem === "Fine Wares") {
                             worker.targetBuilding = findNearestDropoff(worker.x, worker.z, worker.faction);
                         } else {
                             worker.targetBuilding = findNearestMilitaryDropoff(worker.x, worker.z, worker.faction);
@@ -1163,15 +1218,16 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                     const dist = Math.hypot(drop.x - worker.x, drop.z - worker.z);
                     let arrived = dist <= (drop.radius || 3.0) + 2.0;
                     if (arrived) {
-                        if (worker.craftedItem === "Premium Food" || worker.craftedItem === "Brew" || worker.craftedItem === "Furniture" || worker.craftedItem === "Gem") {
+                        if (worker.craftedItem === "Premium Food" || worker.craftedItem === "Brew" || worker.craftedItem === "Furniture" || worker.craftedItem === "Gem" || worker.craftedItem === "Fine Wares") {
                             const isBrew = worker.craftedItem === "Brew";
                             const isFurniture = worker.craftedItem === "Furniture";
                             const isGem = worker.craftedItem === "Gem";
-                            const storageKey = isBrew ? "brew" : (isFurniture ? "furniture" : (isGem ? "gem" : "premium_food"));
+                            const isFineWares = worker.craftedItem === "Fine Wares";
+                            const storageKey = isBrew ? "brew" : (isFurniture ? "furniture" : (isGem ? "gem" : (isFineWares ? "fine_wares" : "premium_food")));
                             const yieldAmt = isFurniture ? 10 : (isGem ? 1 : 20);
-                            const floatColor = isGem ? 0x00ffff : (isFurniture ? 0x8b5a2b : (isBrew ? 0x8d6e63 : 0xffd700));
+                            const floatColor = isGem ? 0x00ffff : (isFineWares ? 0xe0e0e0 : (isFurniture ? 0x8b5a2b : (isBrew ? 0x8d6e63 : 0xffd700)));
                             if (drop.type === "loadhouse") {
-                                let currentStorage = Object.values(drop.storage || {}).reduce((a,b)=>a+b,0);
+                                let currentStorage = sumObjectValues(drop.storage);
                                 if (currentStorage >= 200) {
                                     worker.state = "shop_worker";
                                     worker.targetBuilding = null;
@@ -1188,13 +1244,14 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                                     if (isBrew) fRes.brew = (fRes.brew || 0) + yieldAmt;
                                     else if (isFurniture) fRes.furniture = (fRes.furniture || 0) + yieldAmt;
                                     else if (isGem) fRes.gem = (fRes.gem || 0) + yieldAmt;
+                                    else if (isFineWares) fRes.fine_wares = (fRes.fine_wares || 0) + yieldAmt;
                                     else fRes.premium_food += yieldAmt;
                                 }
                                 spawnFloatingText("+" + yieldAmt + " " + worker.craftedItem, drop.x, drop.y + 3.0, drop.z, floatColor);
                             }
                         } else {
                             if (drop.type === "loadhouse") {
-                                let currentStorage = Object.values(drop.storage || {}).reduce((a,b)=>a+b,0);
+                                let currentStorage = sumObjectValues(drop.storage);
                                 if (currentStorage >= 200) {
                                     worker.state = "shop_worker";
                                     worker.targetBuilding = null;
@@ -1268,7 +1325,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                 }
             } else {
                 if (b.hasHorse && b.wantsHorse === false) {
-                    let wagonTotal = Object.values(b.wagon).reduce((sum, val) => sum + val, 0);
+                    let wagonTotal = sumObjectValues(b.wagon);
                     if (worker.state === "loadhouse_worker" && wagonTotal === 0) {
                         b.hasHorse = false;
                         if (b.mesh) { scene.remove(b.mesh); disposeHierarchy(b.mesh); }
@@ -1295,7 +1352,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                         let arrived = dist <= (b.radius || 3.0) + 2.0;
                         if (arrived) {
                             worker.targetPosition = null;
-                            let wagonTotal = Object.values(b.wagon).reduce((sum, val) => sum + val, 0);
+                            let wagonTotal = sumObjectValues(b.wagon);
                             if (wagonTotal < 200) {
                                 for (let key in b.storage) {
                                     while (b.storage[key] > 0 && wagonTotal < 200) {
@@ -1325,7 +1382,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                                 let hasBarracksGoods = false;
                                 for (let key in worker.wagon) {
                                     if (worker.wagon[key] > 0) {
-                                        if (["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem"].includes(key)) hasKeepGoods = true;
+                                        if (["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem", "fine_wares"].includes(key)) hasKeepGoods = true;
                                         else hasBarracksGoods = true;
                                     }
                                 }
@@ -1358,7 +1415,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                                     scene.remove(worker.mesh);
                                     disposeHierarchy(worker.mesh);
                                 }
-                                worker.mesh = buildWagonMesh(true, worker.faction);
+                                worker.mesh = buildWagonMesh(true, worker.faction, worker);
                                 if (worker.selectionRing) worker.mesh.add(worker.selectionRing);
                                 scene.add(worker.mesh);
                                 worker.meshSwappedEmpty = false;
@@ -1398,7 +1455,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                             const timeSinceFirst = b.firstLoadTime > 0 ? (simNow - b.firstLoadTime) : 0;
                             if (load >= 20 || (load > 0 && !canLoadMore) || timeSinceFirst >= 10.0) {
                                 worker.state = "loadhouse_peasant_delivering";
-                                let isKeepGood = ["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem"].includes(worker.payloadResource);
+                                let isKeepGood = ["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem", "fine_wares"].includes(worker.payloadResource);
                                 worker.hasKeepGoods = isKeepGood;
                                 worker.hasBarracksGoods = !isKeepGood;
                                 worker.deliveryPhase = worker.hasKeepGoods ? 0 : 1;
@@ -1425,7 +1482,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                         if (worker.deliveryPhase === 0) {
                             const keep = keeps.find(k => k.faction === worker.faction);
                             if (keep && Math.hypot(keep.x - worker.x, keep.z - worker.z) <= 6.0) {
-                                if (["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem"].includes(worker.payloadResource)) {
+                                if (["food", "wood", "iron", "stone", "gold", "premium_food", "brew", "furniture", "gem", "fine_wares"].includes(worker.payloadResource)) {
                                     if (isEconomyFaction(worker.faction)) getFactionResources(worker.faction)[worker.payloadResource] += worker.payloadAmount;
                                     spawnFloatingText("+" + worker.payloadAmount + " " + worker.payloadResource, keep.x, keep.y + 4.0, keep.z, 0xffffff);
                                     worker.payloadAmount = 0;
@@ -1487,10 +1544,13 @@ function processRepairQueue(activePeasants, keeps) {
     const factions = ["red", "blue"];
     factions.forEach(faction => {
         if (!isEconomyFaction(faction)) return;
+        const repairSrc = (window.__gameStateCache && window.__gameStateCache._tick === simTick && window.__gameStateCache.markedForRepair[faction])
+            ? window.__gameStateCache.markedForRepair[faction]
+            : entities;
+        if (!repairSrc || repairSrc.length === 0) return;
         let idlePeasants = activePeasants.filter(p => p.faction === faction && (p.state === "wander" || p.state === "going_home" || p.state === "idle"));
         if (idlePeasants.length === 0) return;
-
-        const markedStructures = entities.filter(e =>
+        const markedStructures = repairSrc.filter(e =>
             e.faction === faction &&
             e.isMarkedForRepair &&
             !e.isDead &&
@@ -1572,9 +1632,11 @@ function getHorseStats(faction) {
     window.__currentHorseStats[faction] = { frame: gameFrameCount, stats: stats };
     return stats;
 }
+let _treeSeenStampCounter = 0;
 function findNearestTree(x, z) {
     let bestDist = Infinity;
     let candidate = null;
+    if (buildingGridDirty) rebuildBuildingGrid();
     // Count targeting peasants to avoid crowded trees (O(N) once)
     const treeTargetCount = new Map();
     const activePeasants = window.__activeUnits || entities;
@@ -1586,41 +1648,73 @@ function findNearestTree(x, z) {
     }
     
     // Determine the worker's current region
-    const sx = Math.max(0, Math.min(299, Math.round(x) + 150));
-    const sz = Math.max(0, Math.min(299, Math.round(z) + 150));
-    const unitRegion = regionGrid[sz * 300 + sx];
-    
-    const candidates = window.__buildings || entities;
-    for (let i = 0; i < candidates.length; i++) {
-        const ent = candidates[i];
-        if (ent.type === "tree" && ent.state !== "dead") {
-            // Check if tree is accessible from the unit's region
-            let reachable = false;
-            if (unitRegion === 0) {
-                reachable = true;
-            } else {
-                const tx = Math.round(ent.x) + 150;
-                const tz = Math.round(ent.z) + 150;
-                for (let ox = -1; ox <= 1 && !reachable; ox++) {
-                    for (let oz = -1; oz <= 1 && !reachable; oz++) {
-                        const nx = tx + ox;
-                        const nz = tz + oz;
-                        if (nx >= 0 && nx < 300 && nz >= 0 && nz < 300) {
-                            if (regionGrid[nz * 300 + nx] === unitRegion) {
-                                reachable = true;
+    const sx = Math.max(0, Math.min(MAP_MAX_X, Math.round(x) + MAP_HALF_W));
+    const sz = Math.max(0, Math.min(MAP_MAX_Z, Math.round(z) + MAP_HALF_H));
+    const unitRegion = regionGrid[sz * MAP_WIDTH + sx];
+
+    const startCellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((x + MAP_HALF_W) / SPATIAL_CELL_SIZE)));
+    const startCellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((z + MAP_HALF_H) / SPATIAL_CELL_SIZE)));
+    const maxRing = Math.max(startCellX, SPATIAL_WIDTH - 1 - startCellX, startCellZ, SPATIAL_HEIGHT - 1 - startCellZ);
+    const stamp = ++_treeSeenStampCounter;
+
+    for (let ring = 0; ring <= maxRing; ring++) {
+        if (ring > 0 && bestDist < Infinity) {
+            const innerMinX = (startCellX - ring + 1) * SPATIAL_CELL_SIZE - MAP_HALF_W;
+            const innerMaxX = (startCellX + ring) * SPATIAL_CELL_SIZE - MAP_HALF_W;
+            const innerMinZ = (startCellZ - ring + 1) * SPATIAL_CELL_SIZE - MAP_HALF_H;
+            const innerMaxZ = (startCellZ + ring) * SPATIAL_CELL_SIZE - MAP_HALF_H;
+            const dLeft = (startCellX - ring >= 0) ? Math.max(0, x - innerMinX) : Infinity;
+            const dRight = (startCellX + ring < SPATIAL_WIDTH) ? Math.max(0, innerMaxX - x) : Infinity;
+            const dTop = (startCellZ - ring >= 0) ? Math.max(0, z - innerMinZ) : Infinity;
+            const dBottom = (startCellZ + ring < SPATIAL_HEIGHT) ? Math.max(0, innerMaxZ - z) : Infinity;
+            const ringMinDist = Math.min(dLeft, dRight, dTop, dBottom) - 1.0;
+            if (ringMinDist >= bestDist) break;
+        }
+        const minCX = Math.max(0, startCellX - ring);
+        const maxCX = Math.min(SPATIAL_WIDTH - 1, startCellX + ring);
+        const minCZ = Math.max(0, startCellZ - ring);
+        const maxCZ = Math.min(SPATIAL_HEIGHT - 1, startCellZ + ring);
+        for (let cz = minCZ; cz <= maxCZ; cz++) {
+            const isZEdge = (cz === startCellZ - ring || cz === startCellZ + ring);
+            const rowOff = cz * SPATIAL_WIDTH;
+            for (let cx = minCX; cx <= maxCX; cx++) {
+                if (!isZEdge && cx !== startCellX - ring && cx !== startCellX + ring) continue;
+                const cellTrees = spatialGrid[rowOff + cx];
+                if (!cellTrees || cellTrees.length === 0) continue;
+                for (let i = 0; i < cellTrees.length; i++) {
+                    const ent = cellTrees[i];
+                    if (ent._treeSeenStamp === stamp) continue;
+                    ent._treeSeenStamp = stamp;
+                    if (ent.type === "tree" && ent.state !== "dead") {
+                        let reachable = false;
+                        if (unitRegion === 0) {
+                            reachable = true;
+                        } else {
+                            const tx = Math.round(ent.x) + MAP_HALF_W;
+                            const tz = Math.round(ent.z) + MAP_HALF_H;
+                            for (let ox = -1; ox <= 1 && !reachable; ox++) {
+                                for (let oz = -1; oz <= 1 && !reachable; oz++) {
+                                    const nx = tx + ox;
+                                    const nz = tz + oz;
+                                    if (nx >= 0 && nx < MAP_WIDTH && nz >= 0 && nz < MAP_HEIGHT) {
+                                        if (regionGrid[nz * MAP_WIDTH + nx] === unitRegion) {
+                                            reachable = true;
+                                        }
+                                    }
+                                }
                             }
+                        }
+                        if (!reachable) continue;
+                        
+                        const targetingCount = treeTargetCount.get(ent) || 0;
+                        const distSq = (ent.x - x)**2 + (ent.z - z)**2;
+                        const dist = Math.sqrt(distSq) + (targetingCount * 20.0);
+                        if (dist < bestDist || (dist === bestDist && candidate && ent.id < candidate.id)) {
+                            bestDist = dist;
+                            candidate = ent;
                         }
                     }
                 }
-            }
-            if (!reachable) continue;
-            
-            const targetingCount = treeTargetCount.get(ent) || 0;
-            const distSq = (ent.x - x)**2 + (ent.z - z)**2;
-            const dist = Math.sqrt(distSq) + (targetingCount * 20.0);
-            if (dist < bestDist) {
-                bestDist = dist;
-                candidate = ent;
             }
         }
     }
@@ -1629,7 +1723,8 @@ function findNearestTree(x, z) {
 function findNearestDropoff(x, z, faction, onlyKeep = false) {
     let bestDist = Infinity;
     let target = null;
-    const candidates = window.__buildings || entities;
+    const gsc = (window.__gameStateCache && window.__gameStateCache._tick === simTick) ? window.__gameStateCache : null;
+    const candidates = (gsc && gsc.dropoffs[faction]) ? gsc.dropoffs[faction] : (window.__buildings || entities);
     for (let i = 0; i < candidates.length; i++) {
         const ent = candidates[i];
         if (ent.state === "dead" || ent.isPlanned || ent.faction !== faction) continue;
@@ -1638,9 +1733,7 @@ function findNearestDropoff(x, z, faction, onlyKeep = false) {
             if (distSq < bestDist) { bestDist = distSq; target = ent; }
         } else if (ent.type === "loadhouse" && !onlyKeep) {
             const distSq = (ent.x - x)**2 + (ent.z - z)**2;
-            let lhTotal = 0;
-            if (ent.storage) lhTotal = Object.values(ent.storage).reduce((a,b)=>a+b,0);
-            if (distSq < bestDist && lhTotal < 200) { bestDist = distSq; target = ent; }
+            if (distSq < bestDist && sumObjectValues(ent.storage) < 200) { bestDist = distSq; target = ent; }
         }
     }
     return target;
@@ -1648,7 +1741,8 @@ function findNearestDropoff(x, z, faction, onlyKeep = false) {
 function findNearestMilitaryDropoff(x, z, faction) {
     let bestDist = Infinity;
     let target = null;
-    const candidates = window.__buildings || entities;
+    const gsc = (window.__gameStateCache && window.__gameStateCache._tick === simTick) ? window.__gameStateCache : null;
+    const candidates = (gsc && gsc.militaryDropoffs[faction]) ? gsc.militaryDropoffs[faction] : (window.__buildings || entities);
     for (let i = 0; i < candidates.length; i++) {
         const ent = candidates[i];
         if (ent.state === "dead" || ent.isPlanned || ent.faction !== faction) continue;
@@ -1657,9 +1751,7 @@ function findNearestMilitaryDropoff(x, z, faction) {
             if (distSq < bestDist) { bestDist = distSq; target = ent; }
         } else if (ent.type === "loadhouse") {
             const distSq = (ent.x - x)**2 + (ent.z - z)**2;
-            let lhTotal = 0;
-            if (ent.storage) lhTotal = Object.values(ent.storage).reduce((a,b)=>a+b,0);
-            if (distSq < bestDist && lhTotal < 200) { bestDist = distSq; target = ent; }
+            if (distSq < bestDist && sumObjectValues(ent.storage) < 200) { bestDist = distSq; target = ent; }
         }
     }
     return target;
@@ -1667,7 +1759,8 @@ function findNearestMilitaryDropoff(x, z, faction) {
 function findNearestBarracks(x, z, faction) {
     let bestDist = Infinity;
     let candidate = null;
-    const candidates = window.__buildings || entities;
+    const gsc = (window.__gameStateCache && window.__gameStateCache._tick === simTick) ? window.__gameStateCache : null;
+    const candidates = (gsc && gsc.allBarracks[faction]) ? gsc.allBarracks[faction] : (window.__buildings || entities);
     for (let i = 0; i < candidates.length; i++) {
         const ent = candidates[i];
         if (ent.type === "barracks" && ent.faction === faction && ent.state !== "dead") {
@@ -1777,7 +1870,10 @@ window.trainMercenary = function(weapon, event, faction) {
         else break;
         
         if (fRes.gold < goldCost) {
-            if (i === 0 && ownerFac === localFaction) showStatusLog("Missing Gold! Required: " + goldCost + "g");
+            if (i === 0 && ownerFac === localFaction) {
+                showStatusLog("Missing Gold! Required: " + goldCost + "g");
+                if (typeof playSfx === "function") playSfx("ui_error");
+            }
             break;
         }
         fRes.gold -= goldCost;
@@ -1849,11 +1945,17 @@ window.trainUnitFromSelectedBarracks = function(weapon, event, faction) {
         if (hasPlate) armors.push("plate");
         const goldCost = UNIT_GOLD_COSTS[weapon] || 0;
         if (fRes.gold < goldCost) {
-            if (i === 0 && ownerFac === localFaction) showStatusLog("Missing Gold! Required: " + goldCost + "g");
+            if (i === 0 && ownerFac === localFaction) {
+                showStatusLog("Missing Gold! Required: " + goldCost + "g");
+                if (typeof playSfx === "function") playSfx("ui_error");
+            }
             break;
         }
         if ((b.inventory[weapon] || 0) < 1) {
-            if (i === 0 && ownerFac === localFaction) showStatusLog("Missing " + weapon + " weapon inside Barracks inventory!");
+            if (i === 0 && ownerFac === localFaction) {
+                showStatusLog("Missing " + weapon + " weapon inside Barracks inventory!");
+                if (typeof playSfx === "function") playSfx("ui_error");
+            }
             break;
         }
         const finalArmors = [];
@@ -1861,7 +1963,10 @@ window.trainUnitFromSelectedBarracks = function(weapon, event, faction) {
         for (let aKey of armors) {
             if ((b.inventory[aKey] || 0) < 1) {
                 if (fState.armorLockState) {
-                    if (i === 0 && ownerFac === localFaction) showStatusLog("Missing " + ARMORS[aKey].name + " armor inside Barracks inventory!");
+                    if (i === 0 && ownerFac === localFaction) {
+                        showStatusLog("Missing " + ARMORS[aKey].name + " armor inside Barracks inventory!");
+                        if (typeof playSfx === "function") playSfx("ui_error");
+                    }
                     missingArmor = true;
                     break;
                 } else {
@@ -1878,7 +1983,10 @@ window.trainUnitFromSelectedBarracks = function(weapon, event, faction) {
             const stats = getHorseStats(ownerFac);
             if (stats.used >= stats.cap) {
                 if (fState.armorLockState) {
-                    if (i === 0 && ownerFac === localFaction) showStatusLog("No available horses! Build more Stables.");
+                    if (i === 0 && ownerFac === localFaction) {
+                        showStatusLog("No available horses! Build more Stables.");
+                        if (typeof playSfx === "function") playSfx("ui_error");
+                    }
                     missingHorse = true;
                     break;
                 } else {
@@ -2029,9 +2137,9 @@ window.trainSiegeUnitFromSelectedShop = function(type, event, faction) {
         }
         const cost = SIEGE_UNIT_COSTS[type];
         if (!cost) break;
-        if (fRes.gold < cost.gold) { if (i === 0 && ownerFac === localFaction) showStatusLog("Missing Gold! Required: " + cost.gold + "g"); break; }
-        if (fRes.wood < cost.wood) { if (i === 0 && ownerFac === localFaction) showStatusLog("Missing Wood! Required: " + cost.wood); break; }
-        if (fRes.iron < cost.iron) { if (i === 0 && ownerFac === localFaction) showStatusLog("Missing Iron! Required: " + cost.iron); break; }
+        if (fRes.gold < cost.gold) { if (i === 0 && ownerFac === localFaction) { showStatusLog("Missing Gold! Required: " + cost.gold + "g"); if (typeof playSfx === "function") playSfx("ui_error"); } break; }
+        if (fRes.wood < cost.wood) { if (i === 0 && ownerFac === localFaction) { showStatusLog("Missing Wood! Required: " + cost.wood); if (typeof playSfx === "function") playSfx("ui_error"); } break; }
+        if (fRes.iron < cost.iron) { if (i === 0 && ownerFac === localFaction) { showStatusLog("Missing Iron! Required: " + cost.iron); if (typeof playSfx === "function") playSfx("ui_error"); } break; }
         fRes.gold -= cost.gold;
         fRes.wood -= cost.wood;
         fRes.iron -= cost.iron;
@@ -2245,6 +2353,9 @@ function convertPeasantToSoldier(peasant, barracks) {
         peasant.targetPosition = new THREE.Vector3(finalX, getTerrainHeight(finalX, finalZ), finalZ);
     }
     showStatusLog("Trained: " + config.weapon + " (" + config.armors.join("+") + ")");
+    if (peasant.faction === localFaction && typeof playSfxAt === "function") {
+        playSfxAt("unit_trained", barracks.x, barracks.z);
+    }
         updateUI();
 }
 
@@ -2327,8 +2438,6 @@ function performDisband(ent) {
     ent.state = "dead";
     ent.isDead = true;
     selectedEntities = selectedEntities.filter(e => e !== ent);
-    needsPathGridUpdate = true;
-    needsRegionGridUpdate = true;
     if (ent.mesh) { scene.remove(ent.mesh); disposeHierarchy(ent.mesh); }
     if (ent.healthBar) {
         scene.remove(ent.healthBar);
