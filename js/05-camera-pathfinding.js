@@ -25,17 +25,31 @@ let clearanceGrid = new Uint8Array(0);
 let rampGrid = new Uint8Array(0);
 let regionGrid = new Uint16Array(0);
 const keepRegions = new Set();
-const keepRegionsByFaction = { red: new Set(), blue: new Set() };
+const keepRegionsByFaction = { red: new Set(), orange: new Set(), blue: new Set(), purple: new Set() };
 function isRegionReachableForFaction(rId, faction) {
     if (rId === 0 || rId === 65535) return false;
     const fSet = faction && keepRegionsByFaction[faction];
     if (fSet && fSet.size > 0) return fSet.has(rId);
     return keepRegions.has(rId);
 }
-let redKeepIntegrationField = new Uint16Array(0);
-let redKeepFlowfieldX = new Float32Array(0);
-let redKeepFlowfieldZ = new Float32Array(0);
+const keepFlowfields = { red: null, orange: null, blue: null, purple: null };
 let hasRedKeepFlowfield = false;
+function _ensureKeepFlowfieldSlot(fac) {
+    if (!keepFlowfields[fac] || keepFlowfields[fac].integration.length !== MAP_CELLS) {
+        keepFlowfields[fac] = {
+            integration: new Uint16Array(MAP_CELLS),
+            fx: new Float32Array(MAP_CELLS),
+            fz: new Float32Array(MAP_CELLS),
+            valid: false
+        };
+    }
+    return keepFlowfields[fac];
+}
+function getKeepFlowfield(fac) {
+    const key = fac === "redKeep" ? "red" : fac;
+    return (key && keepFlowfields[key]) ? keepFlowfields[key] : null;
+}
+window.getKeepFlowfield = getKeepFlowfield;
 class BinaryHeap {
     constructor(scoreFunction) {
         this.content = [];
@@ -145,11 +159,11 @@ function reallocatePathfindingGrids() {
     rampGrid = new Uint8Array(MAP_CELLS);
     regionGrid = new Uint16Array(MAP_CELLS);
     keepRegions.clear();
-    keepRegionsByFaction.red.clear();
-    keepRegionsByFaction.blue.clear();
-    redKeepIntegrationField = new Uint16Array(MAP_CELLS);
-    redKeepFlowfieldX = new Float32Array(MAP_CELLS);
-    redKeepFlowfieldZ = new Float32Array(MAP_CELLS);
+    for (let _kfi = 0; _kfi < ALL_FACTIONS.length; _kfi++) {
+        const _kf = ALL_FACTIONS[_kfi];
+        keepRegionsByFaction[_kf].clear();
+        keepFlowfields[_kf] = null;
+    }
     hasRedKeepFlowfield = false;
     _regionVisitedSurfaces = new Uint8Array(MAP_CELLS * 2);
     const qCap = MAP_CELLS * 4;
@@ -217,8 +231,9 @@ function updateRegionGrid() {
     window.__regionGridVersion = (window.__regionGridVersion || 0) + 1;
     regionGrid.fill(0);
     keepRegions.clear();
-    keepRegionsByFaction.red.clear();
-    keepRegionsByFaction.blue.clear();
+    for (let _kfi = 0; _kfi < ALL_FACTIONS.length; _kfi++) {
+        keepRegionsByFaction[ALL_FACTIONS[_kfi]].clear();
+    }
     
     _regionVisitedSurfaces.fill(0);
     
@@ -357,154 +372,180 @@ function updateRegionGrid() {
             }
         }
     }
-    if (typeof gameDifficulty === "undefined" || (gameDifficulty !== "pvp" && gameDifficulty !== "test")) {
+    if (typeof hasAnyWaveBots === "function" ? hasAnyWaveBots() : (typeof gameDifficulty === "undefined" || (gameDifficulty !== "pvp" && gameDifficulty !== "test"))) {
         updateKeepFlowfield();
     } else {
+        for (let _kfi = 0; _kfi < ALL_FACTIONS.length; _kfi++) {
+            if (keepFlowfields[ALL_FACTIONS[_kfi]]) keepFlowfields[ALL_FACTIONS[_kfi]].valid = false;
+        }
         hasRedKeepFlowfield = false;
     }
 }
 
-function updateKeepFlowfield() {
-    try {
-        const redKeep = (window.__gameStateCache ? window.__gameStateCache.redKeep : null) || 
-                        entities.find(e => e.type === "keep" && e.faction === "red" && !e.isPlanned && e.state !== "dead");
-        if (!redKeep) {
-            hasRedKeepFlowfield = false;
-            return;
-        }
+function _buildSingleKeepFlowfield(targetFac) {
+    const keepEnt = (typeof getFactionKeep === "function") ? getFactionKeep(targetFac) : null;
+    if (!keepEnt) {
+        if (keepFlowfields[targetFac]) keepFlowfields[targetFac].valid = false;
+        return;
+    }
+    const slot = _ensureKeepFlowfieldSlot(targetFac);
+    const integration = slot.integration;
+    const fxArr = slot.fx;
+    const fzArr = slot.fz;
+    integration.fill(65535);
+    fxArr.fill(0);
+    fzArr.fill(0);
 
-        redKeepIntegrationField.fill(65535);
-        redKeepFlowfieldX.fill(0);
-        redKeepFlowfieldZ.fill(0);
+    let head = 0;
+    let tail = 0;
 
-        let head = 0;
-        let tail = 0;
+    const kx = Math.max(0, Math.min(MAP_MAX_X, Math.round(keepEnt.x) + MAP_HALF_W));
+    const kz = Math.max(0, Math.min(MAP_MAX_Z, Math.round(keepEnt.z) + MAP_HALF_H));
+    const ky = keepEnt.y !== undefined ? keepEnt.y : getTerrainHeight(keepEnt.x, keepEnt.z);
 
-        const kx = Math.max(0, Math.min(MAP_MAX_X, Math.round(redKeep.x) + MAP_HALF_W));
-        const kz = Math.max(0, Math.min(MAP_MAX_Z, Math.round(redKeep.z) + MAP_HALF_H));
-        const ky = redKeep.y !== undefined ? redKeep.y : getTerrainHeight(redKeep.x, redKeep.z);
-
-        // Seed perimeter cells of player's Keep as distance 0
-        for (let ox = -4; ox <= 4; ox++) {
-            for (let oz = -4; oz <= 4; oz++) {
-                const gx = kx + ox;
-                const gz = kz + oz;
-                if (gx < 0 || gx >= MAP_WIDTH || gz < 0 || gz >= MAP_HEIGHT) continue;
-                const dCenter = Math.hypot(ox, oz);
-                if (dCenter >= 2.0 && dCenter <= 4.5) {
-                    const gIdx = gz * MAP_WIDTH + gx;
-                    const surfs = pathGrid[gIdx];
-                    if (!surfs || (!surfs.isBuilding || surfs.isWall || surfs.isOpenGate)) {
-                        const y = surfs ? surfs[0] : getTerrainHeightInt(gx - MAP_HALF_W, gz - MAP_HALF_H);
-                        if (Math.abs(y - ky) <= 2.5) {
-                            redKeepIntegrationField[gIdx] = 0;
-                            _flowQueueX[tail] = gx;
-                            _flowQueueZ[tail] = gz;
-                            _flowQueueY[tail] = y;
-                            tail++;
-                        }
+    // Seed perimeter cells of target Keep as distance 0
+    for (let ox = -4; ox <= 4; ox++) {
+        for (let oz = -4; oz <= 4; oz++) {
+            const gx = kx + ox;
+            const gz = kz + oz;
+            if (gx < 0 || gx >= MAP_WIDTH || gz < 0 || gz >= MAP_HEIGHT) continue;
+            const dCenter = Math.hypot(ox, oz);
+            if (dCenter >= 2.0 && dCenter <= 4.5) {
+                const gIdx = gz * MAP_WIDTH + gx;
+                const surfs = pathGrid[gIdx];
+                if (!surfs || (!surfs.isBuilding || surfs.isWall || surfs.isOpenGate)) {
+                    const y = surfs ? surfs[0] : getTerrainHeightInt(gx - MAP_HALF_W, gz - MAP_HALF_H);
+                    if (Math.abs(y - ky) <= 2.5) {
+                        integration[gIdx] = 0;
+                        _flowQueueX[tail] = gx;
+                        _flowQueueZ[tail] = gz;
+                        _flowQueueY[tail] = y;
+                        tail++;
                     }
                 }
             }
         }
+    }
 
-        if (tail === 0) {
-            const gIdx = kz * MAP_WIDTH + kx;
-            redKeepIntegrationField[gIdx] = 0;
-            _flowQueueX[tail] = kx;
-            _flowQueueZ[tail] = kz;
-            _flowQueueY[tail] = ky;
+    if (tail === 0) {
+        const gIdx = kz * MAP_WIDTH + kx;
+        integration[gIdx] = 0;
+        _flowQueueX[tail] = kx;
+        _flowQueueZ[tail] = kz;
+        _flowQueueY[tail] = ky;
+        tail++;
+    }
+
+    const dirs = _FLOW_DIRS;
+    let maxIters = Math.max(95000, MAP_CELLS * 2);
+    while (head < tail && --maxIters > 0) {
+        const cx = _flowQueueX[head];
+        const cz = _flowQueueZ[head];
+        const cy = _flowQueueY[head];
+        const cIdx = cz * MAP_WIDTH + cx;
+        const cCost = integration[cIdx];
+        head++;
+
+        for (let d = 0; d < 8; d++) {
+            const nx = cx + dirs[d].dx;
+            const nz = cz + dirs[d].dz;
+            if (nx < 0 || nx >= MAP_WIDTH || nz < 0 || nz >= MAP_HEIGHT) continue;
+            const nIdx = nz * MAP_WIDTH + nx;
+
+            const nCost = cCost + dirs[d].cost;
+            if (nCost >= integration[nIdx]) continue;
+
+            let nSurfs = pathGrid[nIdx];
+            if (nSurfs && (nSurfs.length === 0 || (nSurfs.isBuilding && !nSurfs.isWall && !nSurfs.isOpenGate))) continue;
+
+            const targetY = nSurfs ? nSurfs[0] : getTerrainHeightInt(nx - MAP_HALF_W, nz - MAP_HALF_H);
+
+            const isNextRamp = rampGrid[nIdx];
+            const isCurrRamp = rampGrid[cIdx];
+            let isValidRampDir = true;
+            if (isNextRamp && !isCurrRamp) {
+                if (isNextRamp === 1 && Math.abs(dirs[d].dz) > 0) isValidRampDir = false;
+                if (isNextRamp === 2 && Math.abs(dirs[d].dx) > 0) isValidRampDir = false;
+            } else if (!isNextRamp && isCurrRamp) {
+                if (isCurrRamp === 1 && Math.abs(dirs[d].dz) > 0) isValidRampDir = false;
+                if (isCurrRamp === 2 && Math.abs(dirs[d].dx) > 0) isValidRampDir = false;
+            }
+            if (!isValidRampDir) continue;
+
+            const effectiveMaxJump = (isCurrRamp === 1 || isCurrRamp === 2 || isNextRamp === 1 || isNextRamp === 2) ? 1.6 : 0.8;
+            if (Math.abs(targetY - cy) > effectiveMaxJump) continue;
+
+            if (dirs[d].dx !== 0 && dirs[d].dz !== 0) {
+                const s1 = pathGrid[cz * MAP_WIDTH + nx];
+                const s2 = pathGrid[nz * MAP_WIDTH + cx];
+                if ((s1 && (s1.length === 0 || (s1.isBuilding && !s1.isWall && !s1.isOpenGate))) ||
+                    (s2 && (s2.length === 0 || (s2.isBuilding && !s2.isWall && !s2.isOpenGate)))) {
+                    continue;
+                }
+            }
+
+            integration[nIdx] = nCost;
+            _flowQueueX[tail] = nx;
+            _flowQueueZ[tail] = nz;
+            _flowQueueY[tail] = targetY;
             tail++;
         }
+    }
 
-        const dirs = _FLOW_DIRS;
+    for (let z = 0; z < MAP_HEIGHT; z++) {
+        for (let x = 0; x < MAP_WIDTH; x++) {
+            const idx = z * MAP_WIDTH + x;
+            const cCost = integration[idx];
+            if (cCost === 65535 || cCost === 0) continue;
 
-        let maxIters = Math.max(95000, MAP_CELLS * 2);
-        while (head < tail && --maxIters > 0) {
-            const cx = _flowQueueX[head];
-            const cz = _flowQueueZ[head];
-            const cy = _flowQueueY[head];
-            const cIdx = cz * MAP_WIDTH + cx;
-            const cCost = redKeepIntegrationField[cIdx];
-            head++;
+            let minCost = cCost;
+            let bestDx = 0;
+            let bestDz = 0;
 
             for (let d = 0; d < 8; d++) {
-                const nx = cx + dirs[d].dx;
-                const nz = cz + dirs[d].dz;
+                const nx = x + dirs[d].dx;
+                const nz = z + dirs[d].dz;
                 if (nx < 0 || nx >= MAP_WIDTH || nz < 0 || nz >= MAP_HEIGHT) continue;
-                const nIdx = nz * MAP_WIDTH + nx;
-
-                const nCost = cCost + dirs[d].cost;
-                if (nCost >= redKeepIntegrationField[nIdx]) continue;
-
-                let nSurfs = pathGrid[nIdx];
-                if (nSurfs && (nSurfs.length === 0 || (nSurfs.isBuilding && !nSurfs.isWall && !nSurfs.isOpenGate))) continue;
-
-                const targetY = nSurfs ? nSurfs[0] : getTerrainHeightInt(nx - MAP_HALF_W, nz - MAP_HALF_H);
-
-                const isNextRamp = rampGrid[nIdx];
-                const isCurrRamp = rampGrid[cIdx];
-                let isValidRampDir = true;
-                if (isNextRamp && !isCurrRamp) {
-                    if (isNextRamp === 1 && Math.abs(dirs[d].dz) > 0) isValidRampDir = false;
-                    if (isNextRamp === 2 && Math.abs(dirs[d].dx) > 0) isValidRampDir = false;
-                } else if (!isNextRamp && isCurrRamp) {
-                    if (isCurrRamp === 1 && Math.abs(dirs[d].dz) > 0) isValidRampDir = false;
-                    if (isCurrRamp === 2 && Math.abs(dirs[d].dx) > 0) isValidRampDir = false;
+                const nCost = integration[nz * MAP_WIDTH + nx];
+                if (nCost < minCost) {
+                    minCost = nCost;
+                    bestDx = dirs[d].dx;
+                    bestDz = dirs[d].dz;
                 }
-                if (!isValidRampDir) continue;
+            }
 
-                const effectiveMaxJump = (isCurrRamp === 1 || isCurrRamp === 2 || isNextRamp === 1 || isNextRamp === 2) ? 1.6 : 0.8;
-                if (Math.abs(targetY - cy) > effectiveMaxJump) continue;
-
-                if (dirs[d].dx !== 0 && dirs[d].dz !== 0) {
-                    const s1 = pathGrid[cz * MAP_WIDTH + nx];
-                    const s2 = pathGrid[nz * MAP_WIDTH + cx];
-                    if ((s1 && (s1.length === 0 || (s1.isBuilding && !s1.isWall && !s1.isOpenGate))) ||
-                        (s2 && (s2.length === 0 || (s2.isBuilding && !s2.isWall && !s2.isOpenGate)))) {
-                        continue;
-                    }
-                }
-
-                redKeepIntegrationField[nIdx] = nCost;
-                _flowQueueX[tail] = nx;
-                _flowQueueZ[tail] = nz;
-                _flowQueueY[tail] = targetY;
-                tail++;
+            if (bestDx !== 0 || bestDz !== 0) {
+                const len = Math.hypot(bestDx, bestDz);
+                fxArr[idx] = bestDx / len;
+                fzArr[idx] = bestDz / len;
             }
         }
+    }
 
-        for (let z = 0; z < MAP_HEIGHT; z++) {
-            for (let x = 0; x < MAP_WIDTH; x++) {
-                const idx = z * MAP_WIDTH + x;
-                const cCost = redKeepIntegrationField[idx];
-                if (cCost === 65535 || cCost === 0) continue;
+    slot.valid = true;
+}
 
-                let minCost = cCost;
-                let bestDx = 0;
-                let bestDz = 0;
-
-                for (let d = 0; d < 8; d++) {
-                    const nx = x + dirs[d].dx;
-                    const nz = z + dirs[d].dz;
-                    if (nx < 0 || nx >= MAP_WIDTH || nz < 0 || nz >= MAP_HEIGHT) continue;
-                    const nCost = redKeepIntegrationField[nz * MAP_WIDTH + nx];
-                    if (nCost < minCost) {
-                        minCost = nCost;
-                        bestDx = dirs[d].dx;
-                        bestDz = dirs[d].dz;
-                    }
+function updateKeepFlowfield(onlyFac) {
+    try {
+        if (onlyFac && isValidFaction(onlyFac)) {
+            _buildSingleKeepFlowfield(onlyFac);
+        } else {
+            const alive = (typeof getAliveFactions === "function") ? getAliveFactions() : ["red", "blue"];
+            const waveBots = alive.filter(f => typeof isBotFaction === "function" && isBotFaction(f) && getBotDifficulty(f) !== "test");
+            for (let i = 0; i < alive.length; i++) {
+                const targetFac = alive[i];
+                let needed = false;
+                for (let bi = 0; bi < waveBots.length; bi++) {
+                    if (areEnemies(waveBots[bi], targetFac)) { needed = true; break; }
                 }
-
-                if (bestDx !== 0 || bestDz !== 0) {
-                    const len = Math.hypot(bestDx, bestDz);
-                    redKeepFlowfieldX[idx] = bestDx / len;
-                    redKeepFlowfieldZ[idx] = bestDz / len;
+                if (needed) {
+                    _buildSingleKeepFlowfield(targetFac);
+                } else if (keepFlowfields[targetFac]) {
+                    keepFlowfields[targetFac].valid = false;
                 }
             }
         }
-
-        hasRedKeepFlowfield = true;
+        hasRedKeepFlowfield = Boolean(keepFlowfields.red && keepFlowfields.red.valid);
     } catch (err) {
         console.error("updateKeepFlowfield error:", err);
     }

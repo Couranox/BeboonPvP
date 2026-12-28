@@ -92,8 +92,10 @@ function forceUpdateUI() {
             ? "Cost: Free (First Market)! Trade resources for Gold."
             : "Cost: 20 Wood, 10 Gold. Trade resources for Gold.";
     }
-    const localKeep = window.__gameStateCache ? (viewFac === "red" ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : entities.find(e => e.type === "keep" && e.faction === viewFac && !e.isPlanned && e.state !== "dead");
-    const localHouses = window.__gameStateCache ? (viewFac === "red" ? window.__gameStateCache.redHouses : window.__gameStateCache.blueHouses) : entities.filter(e => e.type === "house" && e.faction === viewFac && e.state !== "dead");
+    const localKeep = getFactionKeep(viewFac);
+    const localHouses = (window.__gameStateCache && window.__gameStateCache.houses && window.__gameStateCache.houses[viewFac])
+        ? window.__gameStateCache.houses[viewFac]
+        : entities.filter(e => e.type === "house" && e.faction === viewFac && e.state !== "dead");
     const cap = (localKeep ? BUILDING_TYPES.keep.peasantCap : 0) + (localHouses.length * BUILDING_TYPES.house.peasantCap);
 
     // Single-pass scan for ledger, population, market inventory, peasants, military, siege, horses, and barracks gear
@@ -483,7 +485,7 @@ function releaseWorkerFromBuilding(p, b) {
     // If worker has gathered or carried payload/cargo, return it to keep; otherwise wander
     if (p.payloadAmount > 0) {
         p.state = "returning_payload";
-        const keep = (window.__gameStateCache ? (p.faction === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
+        const keep = getFactionKeep(p.faction);
         if (keep) {
             p.targetBuilding = keep;
             p.targetPosition = new THREE.Vector3(keep.x, getTerrainHeight(keep.x, keep.z), keep.z);
@@ -1736,12 +1738,29 @@ function onWindowResize() {
 function endGame(winner) {
     isGameOver = true;
     gameWinner = winner;
+    const specBanner = document.getElementById("spectate-banner");
+    if (specBanner) specBanner.style.display = "none";
     const screen = document.getElementById("game-over-screen");
     const title = document.getElementById("game-over-title");
     const message = document.getElementById("game-over-message");
     screen.style.display = "flex";
+    if (typeof winner === "number") {
+        const myTeam = getFactionTeam(localFaction);
+        if (winner === myTeam) {
+            title.innerText = "VICTORY!";
+            title.style.color = "#2e7d32";
+            message.innerText = `All enemy Kings have fallen! Team ${myTeam} is victorious.`;
+            if (typeof playSfx === "function") playSfx("victory");
+        } else {
+            title.innerText = "DEFEAT!";
+            title.style.color = "#d32f2f";
+            message.innerText = `Your team's Kings have fallen. Team ${winner} claims the crown.`;
+            if (typeof playSfx === "function") playSfx("defeat");
+        }
+        return;
+    }
     const enemyName = localFaction === "blue" ? "Red" : "Blue";
-    const ownName = localFaction === "blue" ? "Blue" : "Red";
+    const ownName = getFactionName(localFaction);
     if (winner === localFaction) {
         title.innerText = "VICTORY!";
         title.style.color = "#2e7d32";
@@ -1796,9 +1815,17 @@ function restartGame() {
     projectiles.length = 0;
     particleEffects.length = 0;
     selectedEntities.length = 0;
-    soldierTrainingQueue = { "red": [], "blue": [] };
-    siegeTrainingQueue = { "red": [], "blue": [] };
+    soldierTrainingQueue = { "red": [], "orange": [], "blue": [], "purple": [] };
+    siegeTrainingQueue = { "red": [], "orange": [], "blue": [], "purple": [] };
     controlGroups = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: [], 8: [], 9: [], 0: [] };
+    window.__botCastleSpawnTiles = {};
+    window.__mapPreviewIs2v2 = false;
+    if (typeof configureMatch1v1 === "function") configureMatch1v1("easy");
+    if (typeof resetBotStates === "function") resetBotStates();
+    const specBanner = document.getElementById("spectate-banner");
+    if (specBanner) specBanner.style.display = "none";
+    const skirmishModal = document.getElementById("skirmish-2v2-modal");
+    if (skirmishModal) skirmishModal.style.display = "none";
     setLocalFaction("red");
     resetFactionStates();
     isDragging = false;
@@ -1946,7 +1973,7 @@ function generateMinimapStatic(ctx, w, h) {
         if (e.state === "dead" || e.isPlanned || e.type === "tree" || e.baseSpeed > 0 || e.type === "projectile") continue;
         const cx = ((e.x + MAP_HALF_W) / MAP_WIDTH) * w;
         const cz = ((e.z + MAP_HALF_H) / MAP_HEIGHT) * h;
-        ctx.fillStyle = e.faction === "red" ? "#aa4444" : (e.faction ? "#4444aa" : "rgba(100, 100, 100, 0.8)");
+        ctx.fillStyle = (e.faction && isValidFaction(e.faction)) ? getFactionMeta(e.faction).minimapBuildingHex : "rgba(100, 100, 100, 0.8)";
         const bw = (e.dimX || 2) / MAP_WIDTH * w;
         const bh = (e.dimZ || 2) / MAP_HEIGHT * h;
         ctx.fillRect(cx - bw / 2, cz - bh / 2, bw, bh);
@@ -1988,7 +2015,7 @@ function drawMinimap() {
             if (e.state === "dead" || e.isPlanned || e.type === "tree") continue;
             const cx = ((e.x + MAP_HALF_W) / MAP_WIDTH) * w;
             const cz = ((e.z + MAP_HALF_H) / MAP_HEIGHT) * h;
-            const col = e.type === "king" ? "yellow" : (e.faction === "red" ? "#ff4444" : "#4444ff");
+            const col = e.type === "king" ? "yellow" : ((e.faction && isValidFaction(e.faction)) ? getFactionMeta(e.faction).minimapUnitHex : "#cccccc");
             if (activeArcColor !== col) {
                 if (activeArcColor !== null) ctx.fill();
                 ctx.fillStyle = col;

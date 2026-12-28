@@ -44,13 +44,19 @@ function getCurrentCustomSpec() {
     return (typeof sanitizeCustomMapSpec === "function") ? sanitizeCustomMapSpec(raw) : raw;
 }
 
-function drawCustomMapPreview(canvasEl, specOverride) {
+let _customPlacementSlot = "red";
+
+function drawCustomMapPreview(canvasEl, specOverride, is2v2Override, activeSlotOverride) {
     const canvas = canvasEl || document.getElementById("custom-map-preview");
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     const spec = specOverride
         ? (typeof sanitizeCustomMapSpec === "function" ? sanitizeCustomMapSpec(specOverride) : specOverride)
         : getCurrentCustomSpec();
+    const is2v2 = (is2v2Override !== undefined)
+        ? Boolean(is2v2Override)
+        : Boolean(canvas.id === "skirmish-custom-map-preview" || (canvas.id === "custom-map-preview" && window.__mapPreviewIs2v2));
+    const activeSlot = activeSlotOverride || _customPlacementSlot;
     const W = spec.width;
     const H = spec.height;
     const cw = canvas.width;
@@ -95,33 +101,41 @@ function drawCustomMapPreview(canvasEl, specOverride) {
     const toX = (wx) => ox + (wx + W / 2) * scale;
     const toY = (wz) => oy + (wz + H / 2) * scale;
     const castleHalf = 22 * scale;
+    const drawKeepDot = (wx, wz, boxFill, dotCol, highlight, letter) => {
+        const px = toX(wx);
+        const py = toY(wz);
+        ctx.fillStyle = boxFill;
+        ctx.fillRect(px - castleHalf, py - castleHalf, castleHalf * 2, castleHalf * 2);
+        ctx.fillStyle = dotCol;
+        const dotR = Math.max(6, 4 * scale + 2.5);
+        ctx.beginPath();
+        ctx.arc(px, py, dotR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = highlight ? "#ffd54f" : "#fff";
+        ctx.lineWidth = highlight ? 2 : 1;
+        ctx.stroke();
+        if (letter) {
+            ctx.fillStyle = "#fff";
+            ctx.font = "bold 9px sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(letter, px, py + 0.5);
+        }
+        return { x: px, y: py };
+    };
 
-    // Red Keep + castle box
-    const rx = toX(spec.redKeepX);
-    const ry = toY(spec.redKeepZ);
-    ctx.fillStyle = "rgba(214, 69, 69, 0.28)";
-    ctx.fillRect(rx - castleHalf, ry - castleHalf, castleHalf * 2, castleHalf * 2);
-    ctx.fillStyle = "#ff4444";
-    ctx.beginPath();
-    ctx.arc(rx, ry, Math.max(3, 4 * scale + 1.5), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = "#fff";
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    // Red Keep + mirrored Blue Keep
+    const redPx = drawKeepDot(spec.redKeepX, spec.redKeepZ, "rgba(214, 69, 69, 0.28)", "#ff4444", is2v2 && activeSlot === "red", "R");
+    drawKeepDot(spec.redKeepX === 0 ? 0 : -spec.redKeepX, spec.redKeepZ === 0 ? 0 : -spec.redKeepZ, "rgba(59, 111, 182, 0.28)", "#4477ff", false, "B");
 
-    // Blue Keep (mirrored) + castle box
-    const bx = toX(-spec.redKeepX);
-    const by = toY(-spec.redKeepZ);
-    ctx.fillStyle = "rgba(59, 111, 182, 0.28)";
-    ctx.fillRect(bx - castleHalf, by - castleHalf, castleHalf * 2, castleHalf * 2);
-    ctx.fillStyle = "#4477ff";
-    ctx.beginPath();
-    ctx.arc(bx, by, Math.max(3, 4 * scale + 1.5), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = "#fff";
-    ctx.stroke();
+    // 2v2 Orange Keep + mirrored Purple Keep
+    let orangePx = null;
+    if (is2v2) {
+        orangePx = drawKeepDot(spec.orangeKeepX, spec.orangeKeepZ, "rgba(245, 124, 0, 0.28)", "#ff9800", activeSlot === "orange", "O");
+        drawKeepDot(spec.orangeKeepX === 0 ? 0 : -spec.orangeKeepX, spec.orangeKeepZ === 0 ? 0 : -spec.orangeKeepZ, "rgba(123, 31, 162, 0.28)", "#ba68c8", false, "P");
+    }
 
-    canvas._previewRect = { ox, oy, rw, rh, W, H, scale };
+    canvas._previewRect = { ox, oy, rw, rh, W, H, scale, redPx, orangePx };
 }
 window.drawCustomMapPreview = drawCustomMapPreview;
 
@@ -129,8 +143,9 @@ function syncMapCodeUI() {
     const mode = (typeof currentMapMode !== "undefined") ? currentMapMode : "standard";
     const seed = (typeof GameRNG !== "undefined" && GameRNG.getSeed) ? GameRNG.getSeed() : "133742";
     const spec = getCurrentCustomSpec();
+    const is2v2Preview = Boolean(window.__mapPreviewIs2v2);
     const code = (typeof formatMapCode === "function")
-        ? formatMapCode(mode, seed, spec)
+        ? formatMapCode(mode, seed, spec, is2v2Preview)
         : ((mode === "lane" ? "LANE-" : (mode === "custom" ? `CUSTOM-${spec.width}x${spec.height}-${spec.redKeepX}_${spec.redKeepZ}-` : "STD-")) + seed);
 
     const styleBtn = (id, active) => {
@@ -146,27 +161,83 @@ function syncMapCodeUI() {
 
     const customPanel = document.getElementById("custom-map-controls");
     if (customPanel) customPanel.style.display = mode === "custom" ? "flex" : "none";
+    const row2v2 = document.getElementById("custom-2v2-slot-row");
+    if (row2v2) row2v2.style.display = is2v2Preview ? "flex" : "none";
+    const toggle2v2Btn = document.getElementById("btn-custom-toggle-2v2");
+    if (toggle2v2Btn) toggle2v2Btn.innerText = is2v2Preview ? "Mode: 2v2" : "Mode: 1v1";
+    const placeSlotBtn = document.getElementById("btn-custom-place-slot");
+    if (placeSlotBtn) {
+        placeSlotBtn.style.display = is2v2Preview ? "inline-block" : "none";
+        placeSlotBtn.innerText = _customPlacementSlot === "orange" ? "Placing: Orange" : "Placing: Red";
+        placeSlotBtn.style.borderColor = _customPlacementSlot === "orange" ? "#f57c00" : "#d32f2f";
+    }
     const cwEl = document.getElementById("custom-map-w");
     const chEl = document.getElementById("custom-map-h");
     const kxEl = document.getElementById("custom-keep-x");
     const kzEl = document.getElementById("custom-keep-z");
+    const oxEl = document.getElementById("custom-orange-x");
+    const ozEl = document.getElementById("custom-orange-z");
     const blueLbl = document.getElementById("custom-blue-keep-label");
+    const purpleLbl = document.getElementById("custom-purple-keep-label");
     if (cwEl) cwEl.value = spec.width;
     if (chEl) chEl.value = spec.height;
     if (kxEl) kxEl.value = spec.redKeepX;
     if (kzEl) kzEl.value = spec.redKeepZ;
+    if (oxEl) oxEl.value = spec.orangeKeepX;
+    if (ozEl) ozEl.value = spec.orangeKeepZ;
     const blueX = spec.redKeepX === 0 ? 0 : -spec.redKeepX;
     const blueZ = spec.redKeepZ === 0 ? 0 : -spec.redKeepZ;
-    if (blueLbl) blueLbl.innerText = `Blue Keep: (${blueX}, ${blueZ})`;
+    const purpleX = spec.orangeKeepX === 0 ? 0 : -spec.orangeKeepX;
+    const purpleZ = spec.orangeKeepZ === 0 ? 0 : -spec.orangeKeepZ;
+    if (blueLbl) blueLbl.innerText = `Blue: (${blueX}, ${blueZ})`;
+    if (purpleLbl) purpleLbl.innerText = `Purple: (${purpleX}, ${purpleZ})`;
     if (mode === "custom") drawCustomMapPreview();
 
     const mapInput = document.getElementById("map-code-input");
     if (mapInput) mapInput.value = code;
     const pauseCode = document.getElementById("pause-map-code");
     if (pauseCode) pauseCode.innerText = code;
+    const skModeEl = document.getElementById("skirmish-map-mode-select");
+    if (skModeEl) skModeEl.value = mode;
+    const skCustomBox = document.getElementById("skirmish-custom-map-box");
+    if (skCustomBox) skCustomBox.style.display = mode === "custom" ? "block" : "none";
+    const skW = document.getElementById("skirmish-custom-w");
+    const skH = document.getElementById("skirmish-custom-h");
+    const skRX = document.getElementById("skirmish-custom-rx");
+    const skRZ = document.getElementById("skirmish-custom-rz");
+    const skOX = document.getElementById("skirmish-custom-ox");
+    const skOZ = document.getElementById("skirmish-custom-oz");
+    const skBlueLbl = document.getElementById("skirmish-custom-blue-label");
+    const skPurpleLbl = document.getElementById("skirmish-custom-purple-label");
+    if (skW) skW.value = spec.width;
+    if (skH) skH.value = spec.height;
+    if (skRX) skRX.value = spec.redKeepX;
+    if (skRZ) skRZ.value = spec.redKeepZ;
+    if (skOX) skOX.value = spec.orangeKeepX;
+    if (skOZ) skOZ.value = spec.orangeKeepZ;
+    if (skBlueLbl) skBlueLbl.innerText = `Blue: (${blueX}, ${blueZ})`;
+    if (skPurpleLbl) skPurpleLbl.innerText = `Purple: (${purpleX}, ${purpleZ})`;
+    const skPlaceRed = document.getElementById("btn-skirmish-place-red");
+    const skPlaceOrange = document.getElementById("btn-skirmish-place-orange");
+    if (skPlaceRed) {
+        skPlaceRed.style.borderColor = _customPlacementSlot === "red" ? "#ffd54f" : "#8b5a2b";
+        skPlaceRed.style.boxShadow = _customPlacementSlot === "red" ? "0 0 0 1px #ffd54f" : "none";
+    }
+    if (skPlaceOrange) {
+        skPlaceOrange.style.borderColor = _customPlacementSlot === "orange" ? "#ffd54f" : "#8b5a2b";
+        skPlaceOrange.style.boxShadow = _customPlacementSlot === "orange" ? "0 0 0 1px #ffd54f" : "none";
+    }
+    const skSeedInput = document.getElementById("skirmish-seed-input");
+    if (skSeedInput) skSeedInput.value = formatMapCode(mode, seed, spec, true);
+    if (mode === "custom") {
+        const skCanvas = document.getElementById("skirmish-custom-map-preview");
+        if (skCanvas) drawCustomMapPreview(skCanvas, spec, true);
+    }
     const pvpModal = document.getElementById("pvp-lobby-modal");
     const pvpHidden = (!pvpModal || pvpModal.style.display === "none");
     if (pvpHidden) {
+        const pvpFmtEl = document.getElementById("pvp-match-format-select");
+        const pvpIs2v2 = Boolean(pvpFmtEl && pvpFmtEl.value === "2v2");
         const pvpModeSelect = document.getElementById("pvp-map-mode-select");
         if (pvpModeSelect) pvpModeSelect.value = mode;
         const pvpCustomBox = document.getElementById("pvp-custom-map-box");
@@ -175,14 +246,20 @@ function syncMapCodeUI() {
         const pvpH = document.getElementById("pvp-custom-h");
         const pvpKX = document.getElementById("pvp-custom-kx");
         const pvpKZ = document.getElementById("pvp-custom-kz");
+        const pvpOX = document.getElementById("pvp-custom-ox");
+        const pvpOZ = document.getElementById("pvp-custom-oz");
         const pvpBlue = document.getElementById("pvp-custom-blue-label");
+        const pvpPurple = document.getElementById("pvp-custom-purple-label");
         if (pvpW) pvpW.value = spec.width;
         if (pvpH) pvpH.value = spec.height;
         if (pvpKX) pvpKX.value = spec.redKeepX;
         if (pvpKZ) pvpKZ.value = spec.redKeepZ;
+        if (pvpOX) pvpOX.value = spec.orangeKeepX;
+        if (pvpOZ) pvpOZ.value = spec.orangeKeepZ;
         if (pvpBlue) pvpBlue.innerText = `Blue: (${blueX}, ${blueZ})`;
+        if (pvpPurple) pvpPurple.innerText = `Purple: (${purpleX}, ${purpleZ})`;
         const pvpSeedInput = document.getElementById("pvp-seed-input");
-        if (pvpSeedInput) pvpSeedInput.value = code;
+        if (pvpSeedInput) pvpSeedInput.value = formatMapCode(mode, seed, spec, pvpIs2v2);
     }
 }
 window.syncMapCodeUI = syncMapCodeUI;
@@ -225,11 +302,17 @@ function readCustomMapInputs() {
     const chEl = document.getElementById("custom-map-h");
     const kxEl = document.getElementById("custom-keep-x");
     const kzEl = document.getElementById("custom-keep-z");
+    const oxEl = document.getElementById("custom-orange-x");
+    const ozEl = document.getElementById("custom-orange-z");
+    const include2v2 = Boolean(window.__mapPreviewIs2v2);
     return sanitizeCustomMapSpec({
         width: cwEl ? parseInt(cwEl.value, 10) : 300,
         height: chEl ? parseInt(chEl.value, 10) : 300,
         redKeepX: kxEl ? parseInt(kxEl.value, 10) : -80,
-        redKeepZ: kzEl ? parseInt(kzEl.value, 10) : -40
+        redKeepZ: kzEl ? parseInt(kzEl.value, 10) : -40,
+        orangeKeepX: (include2v2 && oxEl) ? parseInt(oxEl.value, 10) : undefined,
+        orangeKeepZ: (include2v2 && ozEl) ? parseInt(ozEl.value, 10) : undefined,
+        hasSecondSlot: include2v2
     });
 }
 
@@ -248,7 +331,8 @@ function applyStartScreenMapSelectionIfPending() {
     if (currentMapMode === "custom") {
         const inputSpec = readCustomMapInputs();
         const specChanged = inputSpec.width !== curSpec.width || inputSpec.height !== curSpec.height ||
-            inputSpec.redKeepX !== curSpec.redKeepX || inputSpec.redKeepZ !== curSpec.redKeepZ;
+            inputSpec.redKeepX !== curSpec.redKeepX || inputSpec.redKeepZ !== curSpec.redKeepZ ||
+            (window.__mapPreviewIs2v2 && (inputSpec.orangeKeepX !== curSpec.orangeKeepX || inputSpec.orangeKeepZ !== curSpec.orangeKeepZ));
         if (specChanged && (!entered || entered.toUpperCase() === currentCode.toUpperCase())) {
             setMapMode("custom", inputSpec);
             rebuildWorldPreview();
@@ -257,6 +341,7 @@ function applyStartScreenMapSelectionIfPending() {
     }
     if (!entered || entered.toUpperCase() === currentCode.toUpperCase()) return;
     const parsed = parseMapCode(entered, currentMapMode, curSpec);
+    if (parsed.is2v2) window.__mapPreviewIs2v2 = true;
     setMapMode(parsed.mode, parsed.customSpec);
     GameRNG.setSeed(parsed.seed, true);
     rebuildWorldPreview();
@@ -287,7 +372,18 @@ document.getElementById("btn-custom-center-keeps")?.addEventListener("click", ()
     if (typeof setMapMode === "function") setMapMode("custom", spec);
     rebuildWorldPreview();
 });
-["custom-map-w", "custom-map-h", "custom-keep-x", "custom-keep-z"].forEach(id => {
+document.getElementById("btn-custom-toggle-2v2")?.addEventListener("click", () => {
+    window.__mapPreviewIs2v2 = !window.__mapPreviewIs2v2;
+    if (!window.__mapPreviewIs2v2) _customPlacementSlot = "red";
+    const spec = sanitizeCustomMapSpec({ ...getCurrentCustomSpec(), hasSecondSlot: window.__mapPreviewIs2v2 });
+    setMapMode("custom", spec);
+    rebuildWorldPreview();
+});
+document.getElementById("btn-custom-place-slot")?.addEventListener("click", () => {
+    _customPlacementSlot = (_customPlacementSlot === "orange") ? "red" : "orange";
+    syncMapCodeUI();
+});
+["custom-map-w", "custom-map-h", "custom-keep-x", "custom-keep-z", "custom-orange-x", "custom-orange-z"].forEach(id => {
     document.getElementById(id)?.addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
             e.preventDefault();
@@ -310,14 +406,25 @@ document.getElementById("btn-custom-center-keeps")?.addEventListener("click", ()
         const py = (e.clientY - rect.top) * (canvas.height / (rect.height || canvas.height));
         const wx = Math.round((px - pr.ox) / pr.scale - pr.W / 2);
         const wz = Math.round((py - pr.oy) / pr.scale - pr.H / 2);
-        const spec = sanitizeCustomMapSpec({ width: pr.W, height: pr.H, redKeepX: wx, redKeepZ: wz });
+        const cur = getCurrentCustomSpec();
+        const is2v2 = Boolean(window.__mapPreviewIs2v2);
+        const nextRaw = (is2v2 && _customPlacementSlot === "orange")
+            ? { width: pr.W, height: pr.H, redKeepX: cur.redKeepX, redKeepZ: cur.redKeepZ, orangeKeepX: wx, orangeKeepZ: wz, hasSecondSlot: true }
+            : { width: pr.W, height: pr.H, redKeepX: wx, redKeepZ: wz, orangeKeepX: is2v2 ? cur.orangeKeepX : undefined, orangeKeepZ: is2v2 ? cur.orangeKeepZ : undefined, hasSecondSlot: is2v2 };
+        const spec = sanitizeCustomMapSpec(nextRaw);
         window.__currentCustomMapSpec = spec;
         const kxEl = document.getElementById("custom-keep-x");
         const kzEl = document.getElementById("custom-keep-z");
+        const oxEl = document.getElementById("custom-orange-x");
+        const ozEl = document.getElementById("custom-orange-z");
         const blueLbl = document.getElementById("custom-blue-keep-label");
+        const purpleLbl = document.getElementById("custom-purple-keep-label");
         if (kxEl) kxEl.value = spec.redKeepX;
         if (kzEl) kzEl.value = spec.redKeepZ;
-        if (blueLbl) blueLbl.innerText = `Blue Keep: (${spec.redKeepX === 0 ? 0 : -spec.redKeepX}, ${spec.redKeepZ === 0 ? 0 : -spec.redKeepZ})`;
+        if (oxEl) oxEl.value = spec.orangeKeepX;
+        if (ozEl) ozEl.value = spec.orangeKeepZ;
+        if (blueLbl) blueLbl.innerText = `Blue: (${spec.redKeepX === 0 ? 0 : -spec.redKeepX}, ${spec.redKeepZ === 0 ? 0 : -spec.redKeepZ})`;
+        if (purpleLbl) purpleLbl.innerText = `Purple: (${spec.orangeKeepX === 0 ? 0 : -spec.orangeKeepX}, ${spec.orangeKeepZ === 0 ? 0 : -spec.orangeKeepZ})`;
         drawCustomMapPreview();
         if (rebuildNow) {
             setMapMode("custom", spec);
@@ -325,6 +432,22 @@ document.getElementById("btn-custom-center-keeps")?.addEventListener("click", ()
         }
     };
     canvas.addEventListener("mousedown", (e) => {
+        const pr = canvas._previewRect;
+        if (pr && window.__mapPreviewIs2v2 && pr.redPx && pr.orangePx) {
+            const rect = canvas.getBoundingClientRect();
+            const px = (e.clientX - rect.left) * (canvas.width / (rect.width || canvas.width));
+            const py = (e.clientY - rect.top) * (canvas.height / (rect.height || canvas.height));
+            const dRed = Math.hypot(px - pr.redPx.x, py - pr.redPx.y);
+            const dOrg = Math.hypot(px - pr.orangePx.x, py - pr.orangePx.y);
+            if (dRed <= 12 || dOrg <= 12) {
+                _customPlacementSlot = dOrg < dRed ? "orange" : "red";
+                const placeSlotBtn = document.getElementById("btn-custom-place-slot");
+                if (placeSlotBtn) {
+                    placeSlotBtn.innerText = _customPlacementSlot === "orange" ? "Placing: Orange" : "Placing: Red";
+                    placeSlotBtn.style.borderColor = _customPlacementSlot === "orange" ? "#f57c00" : "#d32f2f";
+                }
+            }
+        }
         dragging = true;
         pickAtEvent(e, false);
     });
@@ -341,6 +464,7 @@ document.getElementById("btn-map-code-apply")?.addEventListener("click", () => {
     const mapInput = document.getElementById("map-code-input");
     const raw = mapInput ? mapInput.value : "";
     const parsed = parseMapCode(raw, currentMapMode, getCurrentCustomSpec());
+    if (parsed.is2v2) window.__mapPreviewIs2v2 = true;
     setMapMode(parsed.mode, parsed.customSpec);
     GameRNG.setSeed(parsed.seed, parsed.isCustom);
     rebuildWorldPreview();
@@ -349,13 +473,14 @@ document.getElementById("map-code-input")?.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
         e.preventDefault();
         const parsed = parseMapCode(e.target.value, currentMapMode, getCurrentCustomSpec());
+        if (parsed.is2v2) window.__mapPreviewIs2v2 = true;
         setMapMode(parsed.mode, parsed.customSpec);
         GameRNG.setSeed(parsed.seed, parsed.isCustom);
         rebuildWorldPreview();
     }
 });
 document.getElementById("btn-map-code-copy")?.addEventListener("click", (e) => {
-    const code = formatMapCode(currentMapMode, GameRNG.getSeed(), getCurrentCustomSpec());
+    const code = formatMapCode(currentMapMode, GameRNG.getSeed(), getCurrentCustomSpec(), window.__mapPreviewIs2v2);
     copyTextToClipboardSafe(code, e.currentTarget, "Copy Code");
 });
 document.getElementById("btn-map-code-random")?.addEventListener("click", () => {
@@ -363,12 +488,14 @@ document.getElementById("btn-map-code-random")?.addEventListener("click", () => 
     rebuildWorldPreview();
 });
 document.getElementById("btn-pause-copy-code")?.addEventListener("click", (e) => {
-    const code = formatMapCode(currentMapMode, GameRNG.getSeed(), getCurrentCustomSpec());
+    const code = formatMapCode(currentMapMode, GameRNG.getSeed(), getCurrentCustomSpec(), Boolean(window.matchConfig && window.matchConfig.mode === "2v2"));
     copyTextToClipboardSafe(code, e.currentTarget, "Copy");
 });
 
 document.getElementById("btn-test-mode").addEventListener("click", () => {
     if (window.PvpNetwork) window.PvpNetwork.disconnect();
+    window.__mapPreviewIs2v2 = false;
+    configureMatch1v1("test");
     applyStartScreenMapSelectionIfPending();
     gameDifficulty = "test";
     hardBotWaveCount = 0;
@@ -382,6 +509,8 @@ document.getElementById("btn-test-mode").addEventListener("click", () => {
 });
 document.getElementById("btn-easy-mode").addEventListener("click", () => {
     if (window.PvpNetwork) window.PvpNetwork.disconnect();
+    window.__mapPreviewIs2v2 = false;
+    configureMatch1v1("easy");
     applyStartScreenMapSelectionIfPending();
     gameDifficulty = "easy";
     hardBotWaveCount = 1;
@@ -395,6 +524,8 @@ document.getElementById("btn-easy-mode").addEventListener("click", () => {
 });
 document.getElementById("btn-hard-mode").addEventListener("click", () => {
     if (window.PvpNetwork) window.PvpNetwork.disconnect();
+    window.__mapPreviewIs2v2 = false;
+    configureMatch1v1("hard");
     applyStartScreenMapSelectionIfPending();
     gameDifficulty = "hard";
     hardBotWaveCount = 7;
@@ -408,6 +539,8 @@ document.getElementById("btn-hard-mode").addEventListener("click", () => {
 });
 document.getElementById("btn-medium-mode").addEventListener("click", () => {
     if (window.PvpNetwork) window.PvpNetwork.disconnect();
+    window.__mapPreviewIs2v2 = false;
+    configureMatch1v1("medium");
     applyStartScreenMapSelectionIfPending();
     gameDifficulty = "medium";
     hardBotWaveCount = 3;
@@ -419,6 +552,334 @@ document.getElementById("btn-medium-mode").addEventListener("click", () => {
     isGameStarted = true;
     startMusic();
 });
+
+// --- 2v2 SKIRMISH SETUP MODAL ---
+(function initSkirmish2v2UI() {
+    const modal = document.getElementById("skirmish-2v2-modal");
+    const openBtn = document.getElementById("btn-2v2-mode");
+    const closeBtn = document.getElementById("btn-2v2-close");
+    const startBtn = document.getElementById("btn-2v2-start-match");
+    const warnEl = document.getElementById("skirmish-2v2-warning");
+    if (!modal || !openBtn || !startBtn) return;
+
+    const roleIds = {
+        red: "skirmish-role-red",
+        orange: "skirmish-role-orange",
+        blue: "skirmish-role-blue",
+        purple: "skirmish-role-purple"
+    };
+
+    const readRoles = () => {
+        const roles = {};
+        ALL_FACTIONS.forEach(f => {
+            const el = document.getElementById(roleIds[f]);
+            roles[f] = el ? el.value : "empty";
+        });
+        return roles;
+    };
+
+    const validate = () => {
+        const roles = readRoles();
+        const t1Active = roles.red !== "empty" || roles.orange !== "empty";
+        const t2Active = roles.blue !== "empty" || roles.purple !== "empty";
+        const hasHuman = ALL_FACTIONS.some(f => roles[f] === "human");
+        if (!hasHuman) {
+            if (warnEl) { warnEl.innerText = "Pick one slot as You (Human)."; warnEl.style.display = "block"; }
+            startBtn.disabled = true;
+            return false;
+        }
+        if (!t1Active || !t2Active) {
+            if (warnEl) { warnEl.innerText = "Each team needs at least one active player or bot."; warnEl.style.display = "block"; }
+            startBtn.disabled = true;
+            return false;
+        }
+        if (warnEl) warnEl.style.display = "none";
+        startBtn.disabled = false;
+        return true;
+    };
+
+    ALL_FACTIONS.forEach(f => {
+        const el = document.getElementById(roleIds[f]);
+        if (!el) return;
+        el.addEventListener("change", () => {
+            if (el.value === "human") {
+                ALL_FACTIONS.forEach(other => {
+                    if (other !== f) {
+                        const oEl = document.getElementById(roleIds[other]);
+                        if (oEl && oEl.value === "human") oEl.value = "medium";
+                    }
+                });
+            }
+            validate();
+        });
+    });
+
+    const readSkirmishCustomInputs = () => {
+        const wEl = document.getElementById("skirmish-custom-w");
+        const hEl = document.getElementById("skirmish-custom-h");
+        const rxEl = document.getElementById("skirmish-custom-rx");
+        const rzEl = document.getElementById("skirmish-custom-rz");
+        const oxEl = document.getElementById("skirmish-custom-ox");
+        const ozEl = document.getElementById("skirmish-custom-oz");
+        return sanitizeCustomMapSpec({
+            width: wEl ? parseInt(wEl.value, 10) : 300,
+            height: hEl ? parseInt(hEl.value, 10) : 300,
+            redKeepX: rxEl ? parseInt(rxEl.value, 10) : -80,
+            redKeepZ: rzEl ? parseInt(rzEl.value, 10) : -65,
+            orangeKeepX: oxEl ? parseInt(oxEl.value, 10) : -80,
+            orangeKeepZ: ozEl ? parseInt(ozEl.value, 10) : 65,
+            hasSecondSlot: true
+        });
+    };
+
+    const syncSkirmishMapUI = (specOverride) => {
+        const mode = (typeof currentMapMode !== "undefined") ? currentMapMode : "standard";
+        const seed = (typeof GameRNG !== "undefined" && GameRNG.getSeed) ? GameRNG.getSeed() : "133742";
+        const spec = specOverride ? sanitizeCustomMapSpec({ ...specOverride, hasSecondSlot: true }) : sanitizeCustomMapSpec({ ...getCurrentCustomSpec(), hasSecondSlot: true });
+        const modeEl = document.getElementById("skirmish-map-mode-select");
+        if (modeEl) modeEl.value = mode;
+        const boxEl = document.getElementById("skirmish-custom-map-box");
+        if (boxEl) boxEl.style.display = mode === "custom" ? "block" : "none";
+        const wEl = document.getElementById("skirmish-custom-w");
+        const hEl = document.getElementById("skirmish-custom-h");
+        const rxEl = document.getElementById("skirmish-custom-rx");
+        const rzEl = document.getElementById("skirmish-custom-rz");
+        const oxEl = document.getElementById("skirmish-custom-ox");
+        const ozEl = document.getElementById("skirmish-custom-oz");
+        const blueLbl = document.getElementById("skirmish-custom-blue-label");
+        const purpleLbl = document.getElementById("skirmish-custom-purple-label");
+        if (wEl) wEl.value = spec.width;
+        if (hEl) hEl.value = spec.height;
+        if (rxEl) rxEl.value = spec.redKeepX;
+        if (rzEl) rzEl.value = spec.redKeepZ;
+        if (oxEl) oxEl.value = spec.orangeKeepX;
+        if (ozEl) ozEl.value = spec.orangeKeepZ;
+        if (blueLbl) blueLbl.innerText = `Blue: (${spec.redKeepX === 0 ? 0 : -spec.redKeepX}, ${spec.redKeepZ === 0 ? 0 : -spec.redKeepZ})`;
+        if (purpleLbl) purpleLbl.innerText = `Purple: (${spec.orangeKeepX === 0 ? 0 : -spec.orangeKeepX}, ${spec.orangeKeepZ === 0 ? 0 : -spec.orangeKeepZ})`;
+        const placeRed = document.getElementById("btn-skirmish-place-red");
+        const placeOrange = document.getElementById("btn-skirmish-place-orange");
+        if (placeRed) {
+            placeRed.style.borderColor = _customPlacementSlot === "red" ? "#ffd54f" : "#8b5a2b";
+            placeRed.style.boxShadow = _customPlacementSlot === "red" ? "0 0 0 1px #ffd54f" : "none";
+        }
+        if (placeOrange) {
+            placeOrange.style.borderColor = _customPlacementSlot === "orange" ? "#ffd54f" : "#8b5a2b";
+            placeOrange.style.boxShadow = _customPlacementSlot === "orange" ? "0 0 0 1px #ffd54f" : "none";
+        }
+        const seedEl = document.getElementById("skirmish-seed-input");
+        if (seedEl) seedEl.value = formatMapCode(mode, seed, spec, true);
+        if (mode === "custom") {
+            const canvas = document.getElementById("skirmish-custom-map-preview");
+            if (canvas) drawCustomMapPreview(canvas, spec, true);
+        }
+    };
+
+    const applySkirmishCustomInputs = () => {
+        const spec = readSkirmishCustomInputs();
+        window.__mapPreviewIs2v2 = true;
+        setMapMode("custom", spec);
+        rebuildWorldPreview();
+        syncSkirmishMapUI(spec);
+    };
+
+    const applySkirmishSeedInputIfPending = () => {
+        const seedEl = document.getElementById("skirmish-seed-input");
+        if (!seedEl) return;
+        const curSpec = getCurrentCustomSpec();
+        const curCode = formatMapCode(currentMapMode, GameRNG.getSeed(), curSpec, true);
+        const entered = (seedEl.value || "").trim();
+        if (currentMapMode === "custom") {
+            const inputSpec = readSkirmishCustomInputs();
+            const changed = inputSpec.width !== curSpec.width || inputSpec.height !== curSpec.height ||
+                inputSpec.redKeepX !== curSpec.redKeepX || inputSpec.redKeepZ !== curSpec.redKeepZ ||
+                inputSpec.orangeKeepX !== curSpec.orangeKeepX || inputSpec.orangeKeepZ !== curSpec.orangeKeepZ;
+            if (changed && (!entered || entered.toUpperCase() === curCode.toUpperCase())) {
+                setMapMode("custom", inputSpec);
+                return;
+            }
+        }
+        if (!entered || entered.toUpperCase() === curCode.toUpperCase()) return;
+        const parsed = parseMapCode(entered, currentMapMode, curSpec);
+        const nextSpec = parsed.customSpec ? sanitizeCustomMapSpec({ ...parsed.customSpec, hasSecondSlot: true }) : null;
+        setMapMode(parsed.mode, nextSpec);
+        GameRNG.setSeed(parsed.seed, parsed.isCustom);
+    };
+
+    document.getElementById("skirmish-map-mode-select")?.addEventListener("change", (e) => {
+        window.__mapPreviewIs2v2 = true;
+        const nextMode = e.target.value;
+        const spec = readSkirmishCustomInputs();
+        setMapMode(nextMode, spec);
+        rebuildWorldPreview();
+        syncSkirmishMapUI(spec);
+    });
+    document.getElementById("skirmish-seed-input")?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            const parsed = parseMapCode(e.target.value, currentMapMode, getCurrentCustomSpec());
+            window.__mapPreviewIs2v2 = true;
+            const nextSpec = parsed.customSpec ? sanitizeCustomMapSpec({ ...parsed.customSpec, hasSecondSlot: true }) : null;
+            setMapMode(parsed.mode, nextSpec);
+            GameRNG.setSeed(parsed.seed, parsed.isCustom);
+            rebuildWorldPreview();
+            syncSkirmishMapUI(nextSpec || undefined);
+        }
+    });
+    document.getElementById("skirmish-seed-input")?.addEventListener("change", () => {
+        applySkirmishSeedInputIfPending();
+        rebuildWorldPreview();
+        syncSkirmishMapUI();
+    });
+    document.getElementById("btn-skirmish-copy-seed")?.addEventListener("click", (e) => {
+        const code = formatMapCode(currentMapMode, GameRNG.getSeed(), getCurrentCustomSpec(), true);
+        copyTextToClipboardSafe(code, e.currentTarget, "Copy");
+    });
+    document.getElementById("btn-skirmish-random-seed")?.addEventListener("click", () => {
+        GameRNG.newRandomSeed();
+        rebuildWorldPreview();
+        syncSkirmishMapUI();
+    });
+    ["skirmish-custom-w", "skirmish-custom-h", "skirmish-custom-rx", "skirmish-custom-rz", "skirmish-custom-ox", "skirmish-custom-oz"].forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") { e.preventDefault(); applySkirmishCustomInputs(); }
+        });
+        el.addEventListener("change", () => {
+            if (currentMapMode === "custom") applySkirmishCustomInputs();
+        });
+    });
+    document.getElementById("btn-skirmish-place-red")?.addEventListener("click", () => {
+        _customPlacementSlot = "red";
+        syncSkirmishMapUI();
+    });
+    document.getElementById("btn-skirmish-place-orange")?.addEventListener("click", () => {
+        _customPlacementSlot = "orange";
+        syncSkirmishMapUI();
+    });
+    document.getElementById("btn-skirmish-custom-auto")?.addEventListener("click", () => {
+        const wEl = document.getElementById("skirmish-custom-w");
+        const hEl = document.getElementById("skirmish-custom-h");
+        const W = wEl ? (parseInt(wEl.value, 10) || 300) : 300;
+        const H = hEl ? (parseInt(hEl.value, 10) || 300) : 300;
+        const maxAbsX = Math.max(0, (W / 2) - 24);
+        const maxAbsZ = Math.max(0, (H / 2) - 24);
+        const rx = -Math.min(maxAbsX, Math.round(W * 0.28));
+        const rz = -Math.min(maxAbsZ, Math.round(H * 0.22));
+        const spec = sanitizeCustomMapSpec({ width: W, height: H, redKeepX: rx, redKeepZ: rz, orangeKeepX: rx, orangeKeepZ: -rz, hasSecondSlot: true });
+        window.__mapPreviewIs2v2 = true;
+        setMapMode("custom", spec);
+        rebuildWorldPreview();
+        syncSkirmishMapUI(spec);
+    });
+    (function bindSkirmishCustomPreviewPointer() {
+        const canvas = document.getElementById("skirmish-custom-map-preview");
+        if (!canvas) return;
+        let dragging = false;
+        const pickAtEvent = (e, rebuildNow) => {
+            const pr = canvas._previewRect;
+            if (!pr || pr.scale <= 0) return;
+            const rect = canvas.getBoundingClientRect();
+            const px = (e.clientX - rect.left) * (canvas.width / (rect.width || canvas.width));
+            const py = (e.clientY - rect.top) * (canvas.height / (rect.height || canvas.height));
+            const wx = Math.round((px - pr.ox) / pr.scale - pr.W / 2);
+            const wz = Math.round((py - pr.oy) / pr.scale - pr.H / 2);
+            const cur = getCurrentCustomSpec();
+            const nextRaw = (_customPlacementSlot === "orange")
+                ? { width: pr.W, height: pr.H, redKeepX: cur.redKeepX, redKeepZ: cur.redKeepZ, orangeKeepX: wx, orangeKeepZ: wz, hasSecondSlot: true }
+                : { width: pr.W, height: pr.H, redKeepX: wx, redKeepZ: wz, orangeKeepX: cur.orangeKeepX, orangeKeepZ: cur.orangeKeepZ, hasSecondSlot: true };
+            const spec = sanitizeCustomMapSpec(nextRaw);
+            window.__currentCustomMapSpec = spec;
+            syncSkirmishMapUI(spec);
+            if (rebuildNow) {
+                window.__mapPreviewIs2v2 = true;
+                setMapMode("custom", spec);
+                rebuildWorldPreview();
+            }
+        };
+        canvas.addEventListener("mousedown", (e) => {
+            const pr = canvas._previewRect;
+            if (pr && pr.redPx && pr.orangePx) {
+                const rect = canvas.getBoundingClientRect();
+                const px = (e.clientX - rect.left) * (canvas.width / (rect.width || canvas.width));
+                const py = (e.clientY - rect.top) * (canvas.height / (rect.height || canvas.height));
+                const dRed = Math.hypot(px - pr.redPx.x, py - pr.redPx.y);
+                const dOrg = Math.hypot(px - pr.orangePx.x, py - pr.orangePx.y);
+                if (dRed <= 12 || dOrg <= 12) {
+                    _customPlacementSlot = dOrg < dRed ? "orange" : "red";
+                }
+            }
+            dragging = true;
+            pickAtEvent(e, false);
+        });
+        window.addEventListener("mousemove", (e) => {
+            if (dragging) pickAtEvent(e, false);
+        });
+        window.addEventListener("mouseup", (e) => {
+            if (!dragging) return;
+            dragging = false;
+            pickAtEvent(e, true);
+        });
+    })();
+
+    openBtn.addEventListener("click", () => {
+        window.__mapPreviewIs2v2 = true;
+        validate();
+        modal.style.display = "flex";
+        syncSkirmishMapUI();
+    });
+    if (closeBtn) {
+        closeBtn.addEventListener("click", () => {
+            modal.style.display = "none";
+        });
+    }
+    startBtn.addEventListener("click", () => {
+        if (!validate()) return;
+        if (window.PvpNetwork) window.PvpNetwork.disconnect();
+        const roles = readRoles();
+        let humanFac = "red";
+        const slotSpecs = {};
+        ALL_FACTIONS.forEach(f => {
+            const val = roles[f];
+            if (val === "human") {
+                humanFac = f;
+                slotSpecs[f] = { team: FACTION_META[f].team, controller: "human", botDifficulty: null };
+            } else if (val === "empty") {
+                slotSpecs[f] = { team: FACTION_META[f].team, controller: "empty", botDifficulty: null };
+            } else {
+                slotSpecs[f] = { team: FACTION_META[f].team, controller: "bot", botDifficulty: val };
+            }
+        });
+
+        window.__mapPreviewIs2v2 = true;
+        applySkirmishSeedInputIfPending();
+        configureMatch2v2(slotSpecs);
+        gameDifficulty = "2v2";
+
+        const presetKey = (document.getElementById("skirmish-res-preset")?.value) || "standard";
+        let resPreset = { gold: 100, food: 100, wood: 100, iron: 100, stone: 100, premium_food: 100, brew: 0, furniture: 0, gem: 0, fine_wares: 0 };
+        let gearCount = 5;
+        if (presetKey === "rich") {
+            resPreset = { gold: 1000, food: 1000, wood: 1000, stone: 1000, iron: 1000, premium_food: 250, brew: 0, furniture: 0, gem: 0, fine_wares: 0 };
+        } else if (presetKey === "warchest") {
+            resPreset = { gold: 10000, food: 10000, wood: 10000, stone: 10000, iron: 10000, premium_food: 500, brew: 0, furniture: 0, gem: 0, fine_wares: 0 };
+            gearCount = 10;
+        } else if (presetKey === "test") {
+            resPreset = { gold: 10000, food: 10000, wood: 10000, iron: 10000, stone: 10000, premium_food: 0, brew: 0, furniture: 0, gem: 0, fine_wares: 0 };
+        }
+
+        setLocalFaction(humanFac);
+        resetFactionStates(resPreset, gearCount);
+        rebuildWorldPreview();
+
+        modal.style.display = "none";
+        document.getElementById("start-screen").style.display = "none";
+        syncMapCodeUI();
+        createInitialBases();
+        isGameStarted = true;
+        startMusic();
+    });
+})();
 document.getElementById("btn-menu").addEventListener("click", () => {
     window.isPaused = true;
     document.getElementById("pause-menu").style.display = "flex";
@@ -515,7 +976,8 @@ document.getElementById("btn-close-pro-tips").addEventListener("click", () => {
     document.getElementById("pause-menu").style.display = "flex";
 });
 
-function cacheBlueCastleSpawnTiles(cx, cz) {
+function cacheBotCastleSpawnTiles(faction, cx, cz) {
+    const fac = normalizeFaction(faction || "blue");
     const tiles = [];
     for (let x = cx - 14; x <= cx + 14; x++) {
         for (let z = cz - 14; z <= cz + 14; z++) {
@@ -528,7 +990,7 @@ function cacheBlueCastleSpawnTiles(cx, cz) {
             let blocked = false;
             for (let i = 0; i < entities.length; i++) {
                 const e = entities[i];
-                if (e.faction === "blue" && e.baseSpeed === 0 && e.state !== "dead") {
+                if (e.faction === fac && e.baseSpeed === 0 && e.state !== "dead") {
                     const r = (e.radius || 1.0) + 0.8;
                     const dx = e.x - x;
                     const dz = e.z - z;
@@ -544,16 +1006,42 @@ function cacheBlueCastleSpawnTiles(cx, cz) {
         }
     }
     if (tiles.length === 0) {
-        tiles.push({ x: cx + 8, z: cz });
+        tiles.push({ x: cx + (cx <= 0 ? 8 : -8), z: cz });
     }
-    window.__blueCastleSpawnTiles = tiles;
+    if (!window.__botCastleSpawnTiles) window.__botCastleSpawnTiles = {};
+    window.__botCastleSpawnTiles[fac] = tiles;
+    if (fac === "blue") window.__blueCastleSpawnTiles = tiles;
+}
+function cacheBlueCastleSpawnTiles(cx, cz) {
+    cacheBotCastleSpawnTiles("blue", cx, cz);
 }
 
-function buildBotCastle(cx, cz) {
-    createEntity("keep", "blue", cx, cz);
+function _isCastleTileInBounds(bx, bz) {
+    return Math.abs(bx) <= MAP_HALF_W - 2 && Math.abs(bz) <= MAP_HALF_H - 2;
+}
+function _buildExistingStaticTileSet() {
+    const occupied = new Set();
+    for (let i = 0; i < entities.length; i++) {
+        const e = entities[i];
+        if (e.baseSpeed === 0 && e.state !== "dead" && e.type !== "tree") {
+            occupied.add(Math.round(e.x) + "," + Math.round(e.z));
+        }
+    }
+    return occupied;
+}
+
+function buildBotCastle(cx, cz, faction) {
+    const fac = normalizeFaction(faction || "blue");
+    const occupied = _buildExistingStaticTileSet();
+    createEntity("keep", fac, cx, cz);
+    occupied.add(Math.round(cx) + "," + Math.round(cz));
     const pendingCastleMeshes = [];
     const spawnCastleBlock = (type, bx, bz, wHeight, isOuter) => {
-        const e = createEntity(type, "blue", bx, bz, false, null, { skipInitialMesh: true });
+        if (!_isCastleTileInBounds(bx, bz)) return;
+        const tKey = Math.round(bx) + "," + Math.round(bz);
+        if (occupied.has(tKey)) return;
+        occupied.add(tKey);
+        const e = createEntity(type, fac, bx, bz, false, null, { skipInitialMesh: true });
         e.height = wHeight;
         e.originalHeight = wHeight;
         e.exactHeight = wHeight;
@@ -595,38 +1083,38 @@ function buildBotCastle(cx, cz) {
         finalizeEntityMesh(pendingCastleMeshes[i]);
     }
     // 6 Houses (Left top and bottom)
-    createEntity("house", "blue", cx - 8, cz - 8);
-    createEntity("house", "blue", cx - 8, cz - 4);
-    createEntity("house", "blue", cx - 4, cz - 8);
-    createEntity("house", "blue", cx - 8, cz + 8);
-    createEntity("house", "blue", cx - 8, cz + 4);
-    createEntity("house", "blue", cx - 4, cz + 8);
+    createEntity("house", fac, cx - 8, cz - 8);
+    createEntity("house", fac, cx - 8, cz - 4);
+    createEntity("house", fac, cx - 4, cz - 8);
+    createEntity("house", fac, cx - 8, cz + 8);
+    createEntity("house", fac, cx - 8, cz + 4);
+    createEntity("house", fac, cx - 4, cz + 8);
     // 1 Barracks (Right bottom)
-    createEntity("barracks", "blue", cx + 8, cz + 8);
+    createEntity("barracks", fac, cx + 8, cz + 8);
     // 1 Siege Shop (Right top)
-    createEntity("siegeshop", "blue", cx + 8, cz - 8);
+    createEntity("siegeshop", fac, cx + 8, cz - 8);
     // Force path grid update so spawned units on walls are properly elevated
     updatePathGrid();
     updateRegionGrid();
     needsPathGridUpdate = false;
     needsRegionGridUpdate = false;
-    cacheBlueCastleSpawnTiles(cx, cz);
-    // Blue King + 10 Crossbowmen on keep
-    const king = createEntity("king", "blue", cx, cz);
+    cacheBotCastleSpawnTiles(fac, cx, cz);
+    // King + 10 Crossbowmen on keep
+    const king = createEntity("king", fac, cx, cz);
     king.y = getFloorHeight({y:10000}, cx, cz).y + 12; // on top of keep
     king.mesh.position.set(king.x, king.y, king.z);
     for (let i = 0; i < 10; i++) {
-        const u = createEntity("soldier", "blue", cx + GameRNG.sim.centered(4), cz + GameRNG.sim.centered(4));
+        const u = createEntity("soldier", fac, cx + GameRNG.sim.centered(4), cz + GameRNG.sim.centered(4));
         u.y = 10000; u.y = getFloorHeight(u, u.x, u.z).y;
         const config = { weapon: "Crossbow", armors: ["cloth", "leather", "chain", "plate"], hasHorse: false };
         applyEquipmentStats(u, config);
     }
     // Longbowmen on walls (scattered on outer walls)
-    for (let i = 0; i < 15; i++) {
-        const walls = entities.filter(e => e.type === "wall_column" && e.faction === "blue" && e.isOuterWall);
-        if (walls.length > 0) {
+    const walls = entities.filter(e => e.type === "wall_column" && e.faction === fac && e.isOuterWall);
+    if (walls.length > 0) {
+        for (let i = 0; i < 15; i++) {
             const w = GameRNG.sim.pick(walls);
-            const u = createEntity("soldier", "blue", w.x, w.z);
+            const u = createEntity("soldier", fac, w.x, w.z);
             u.y = 10000; u.y = getFloorHeight(u, u.x, u.z).y;
             const config = { weapon: "Longbow", armors: ["cloth", "leather"], hasHorse: false };
             applyEquipmentStats(u, config);
@@ -634,11 +1122,18 @@ function buildBotCastle(cx, cz) {
     }
 }
 
-function buildHardBotCastle(cx, cz) {
-    createEntity("keep", "blue", cx, cz);
+function buildHardBotCastle(cx, cz, faction) {
+    const fac = normalizeFaction(faction || "blue");
+    const occupied = _buildExistingStaticTileSet();
+    createEntity("keep", fac, cx, cz);
+    occupied.add(Math.round(cx) + "," + Math.round(cz));
     const pendingCastleMeshes = [];
     const spawnHardWall = (type, bx, bz, h, mat, armorVal, isOuter) => {
-        const e = createEntity(type, "blue", bx, bz, false, null, { skipInitialMesh: true });
+        if (!_isCastleTileInBounds(bx, bz)) return;
+        const tKey = Math.round(bx) + "," + Math.round(bz);
+        if (occupied.has(tKey)) return;
+        occupied.add(tKey);
+        const e = createEntity(type, fac, bx, bz, false, null, { skipInitialMesh: true });
         e.material = mat;
         e.armor = armorVal;
         e.height = h; e.originalHeight = h; e.exactHeight = h;
@@ -684,31 +1179,38 @@ function buildHardBotCastle(cx, cz) {
         {x: cx + 18, z: cz + 18}
     ];
     corners.forEach(c => {
-        const t = createEntity("tower", "blue", c.x, c.z, false, null, { skipInitialMesh: true });
-        t.material = "stone"; t.armor = 9; t.dimX = 9; t.dimZ = 9;
-        t.dimY = 13; t.height = 13; t.radius = 4;
-        t.footprint = [];
+        const footprint = [];
         for (let tx = c.x - 4; tx <= c.x + 4; tx++) {
             for (let tz = c.z - 4; tz <= c.z + 4; tz++) {
+                if (!_isCastleTileInBounds(tx, tz)) continue;
                 const isCren = (tx === c.x - 4 || tx === c.x + 4 || tz === c.z - 4 || tz === c.z + 4);
-                t.footprint.push({ x: tx, z: tz, isCren: isCren });
+                footprint.push({ x: tx, z: tz, isCren: isCren });
             }
         }
+        if (footprint.length === 0) return;
+        const t = createEntity("tower", fac, c.x, c.z, false, null, { skipInitialMesh: true });
+        t.material = "stone"; t.armor = 9; t.dimX = 9; t.dimZ = 9;
+        t.dimY = 13; t.height = 13; t.radius = 4;
+        t.footprint = footprint;
         t.maxHp = t.footprint.length * 13 * 100;
         t.maxHealth = t.maxHp; t.health = t.maxHp;
         t.childTiles = [];
         t.footprint.forEach(p => {
-            const child = createEntity("tower_tile", "blue", p.x, p.z, false, null, { skipInitialMesh: true });
+            const child = createEntity("tower_tile", fac, p.x, p.z, false, null, { skipInitialMesh: true });
             child.parentId = t.id; child.material = "stone"; child.dimX = 1; child.dimY = 13; child.dimZ = 1; child.height = 13;
             child.maxHealth = t.maxHp; child.health = t.maxHp;
             pendingCastleMeshes.push(child);
             t.childTiles.push(child.id);
+            occupied.add(Math.round(p.x) + "," + Math.round(p.z));
         });
         pendingCastleMeshes.push(t);
         // Rebuild grid for this corner tower so units spawn at the exact rooftop height while preserving creation & RNG order
         rebuildBuildingGrid();
         let spawnU = (type, wp, dx, dz, armorArr) => {
-            let u = createEntity(type, "blue", c.x + dx, c.z + dz);
+            const sx = c.x + dx;
+            const sz = c.z + dz;
+            if (!_isCastleTileInBounds(sx, sz)) return;
+            let u = createEntity(type, fac, sx, sz);
             u.y = 10000; u.y = getFloorHeight(u, u.x, u.z).y;
             if (wp) applyEquipmentStats(u, { weapon: wp, armors: armorArr || [], hasHorse: false });
         };
@@ -721,7 +1223,7 @@ function buildHardBotCastle(cx, cz) {
     });
 
     // Central 20-high Tower for the King (3-wide)
-    const kt = createEntity("tower", "blue", cx, cz, false, null, { skipInitialMesh: true });
+    const kt = createEntity("tower", fac, cx, cz, false, null, { skipInitialMesh: true });
     kt.material = "stone"; kt.armor = 9; kt.dimX = 3; kt.dimZ = 3;
     kt.dimY = 20; kt.height = 20; kt.radius = 1;
     kt.footprint = [];
@@ -735,7 +1237,7 @@ function buildHardBotCastle(cx, cz) {
     kt.maxHealth = kt.maxHp; kt.health = kt.maxHp;
     kt.childTiles = [];
     kt.footprint.forEach(p => {
-        const child = createEntity("tower_tile", "blue", p.x, p.z, false, null, { skipInitialMesh: true });
+        const child = createEntity("tower_tile", fac, p.x, p.z, false, null, { skipInitialMesh: true });
         child.parentId = kt.id; child.material = "stone"; child.dimX = 1; child.dimY = 20; child.dimZ = 1; child.height = 20;
         child.maxHealth = kt.maxHp; child.health = kt.maxHp;
         pendingCastleMeshes.push(child);
@@ -763,30 +1265,40 @@ function buildHardBotCastle(cx, cz) {
     }
 
     // 6 Houses (Left top and bottom)
-    createEntity("house", "blue", cx - 8, cz - 8);
-    createEntity("house", "blue", cx - 8, cz - 4);
-    createEntity("house", "blue", cx - 4, cz - 8);
-    createEntity("house", "blue", cx - 8, cz + 8);
-    createEntity("house", "blue", cx - 8, cz + 4);
-    createEntity("house", "blue", cx - 4, cz + 8);
+    createEntity("house", fac, cx - 8, cz - 8);
+    createEntity("house", fac, cx - 8, cz - 4);
+    createEntity("house", fac, cx - 4, cz - 8);
+    createEntity("house", fac, cx - 8, cz + 8);
+    createEntity("house", fac, cx - 8, cz + 4);
+    createEntity("house", fac, cx - 4, cz + 8);
     // 1 Barracks (Right bottom)
-    createEntity("barracks", "blue", cx + 8, cz + 8);
+    createEntity("barracks", fac, cx + 8, cz + 8);
     // 1 Siege Shop (Right top)
-    createEntity("siegeshop", "blue", cx + 8, cz - 8);
+    createEntity("siegeshop", fac, cx + 8, cz - 8);
     
     // Force path grid update so spawned units on walls are properly elevated
     updatePathGrid();
     updateRegionGrid();
     needsPathGridUpdate = false;
     needsRegionGridUpdate = false;
-    cacheBlueCastleSpawnTiles(cx, cz);
+    cacheBotCastleSpawnTiles(fac, cx, cz);
     
-    // Blue King on 20-high central tower, troops on the keep roof
-    const king = createEntity("king", "blue", cx, cz);
+    // King on 20-high central tower, troops on the keep roof
+    const king = createEntity("king", fac, cx, cz);
     king.y = 10000; king.y = getFloorHeight(king, king.x, king.z).y;
     king.mesh.position.set(king.x, king.y, king.z);
-    const redTarget = (typeof getMapModeConfig === "function") ? getMapModeConfig().redKeep : { x: -80, z: -40 };
-    king.rotationY = Math.atan2(redTarget.x - king.x, redTarget.z - king.z);
+    // Orient King toward nearest enemy Keep
+    let faceTarget = { x: -cx, z: -cz };
+    let bestFaceDist = Infinity;
+    const allKeepCoords = getActiveKeepCoordList();
+    for (let ki = 0; ki < allKeepCoords.length; ki++) {
+        const kc = allKeepCoords[ki];
+        if (areEnemies(fac, kc.faction)) {
+            const d = Math.hypot(kc.x - cx, kc.z - cz);
+            if (d < bestFaceDist) { bestFaceDist = d; faceTarget = kc; }
+        }
+    }
+    king.rotationY = Math.atan2(faceTarget.x - king.x, faceTarget.z - king.z);
     king.mesh.rotation.y = king.rotationY;
     king.speed = 0; // Lock the king in place so he doesn't wander off the tower
     
@@ -800,24 +1312,24 @@ function buildHardBotCastle(cx, cz) {
     
     for (let i = 0; i < 2; i++) {
         const pos = keepSpawns.shift();
-        const rk = createEntity("soldier", "blue", cx + pos.x, cz + pos.z);
+        const rk = createEntity("soldier", fac, cx + pos.x, cz + pos.z);
         rk.y = 10000; rk.y = getFloorHeight(rk, rk.x, rk.z).y;
         applyEquipmentStats(rk, { weapon: "RoyalKnight", armors: [], hasHorse: true });
     }
     
     for (let i = 0; i < 10; i++) {
         const pos = keepSpawns.shift();
-        const u = createEntity("soldier", "blue", cx + pos.x, cz + pos.z);
+        const u = createEntity("soldier", fac, cx + pos.x, cz + pos.z);
         u.y = 10000; u.y = getFloorHeight(u, u.x, u.z).y;
         applyEquipmentStats(u, { weapon: "Crossbow", armors: ["cloth", "leather", "chain", "plate"], hasHorse: false });
     }
     
     // Longbowmen on walls
-    for (let i = 0; i < 15; i++) {
-        const walls = entities.filter(e => e.type === "wall_column" && e.faction === "blue" && e.isOuterWall);
-        if (walls.length > 0) {
+    const walls = entities.filter(e => e.type === "wall_column" && e.faction === fac && e.isOuterWall);
+    if (walls.length > 0) {
+        for (let i = 0; i < 15; i++) {
             const w = GameRNG.sim.pick(walls);
-            const u = createEntity("soldier", "blue", w.x, w.z);
+            const u = createEntity("soldier", fac, w.x, w.z);
             u.y = 10000; u.y = getFloorHeight(u, u.x, u.z).y;
             applyEquipmentStats(u, { weapon: "Longbow", armors: ["cloth", "leather"], hasHorse: false });
         }
@@ -1289,11 +1801,18 @@ function spawnResourceDeposits() {
             // Distribute widely across map boundaries
             let x = (GameRNG.deposits.next() - 0.5) * mapCfg.depositSpanX;
             let z = (GameRNG.deposits.next() - 0.5) * mapCfg.depositSpanZ;
-            // Do not spawn immediately adjacent to Red Keep or Blue Keep
-            if (attempts < 300 && (
-                Math.hypot(x - mapCfg.redKeep.x, z - mapCfg.redKeep.z) < 30.0 ||
-                Math.hypot(x - mapCfg.blueKeep.x, z - mapCfg.blueKeep.z) < 30.0
-            )) {
+            // Do not spawn immediately adjacent to any active Keep
+            let tooCloseDep = false;
+            if (attempts < 300) {
+                const depKeepList = getActiveKeepCoordList();
+                for (let ki = 0; ki < depKeepList.length; ki++) {
+                    if (Math.hypot(x - depKeepList[ki].x, z - depKeepList[ki].z) < 30.0) {
+                        tooCloseDep = true;
+                        break;
+                    }
+                }
+            }
+            if (tooCloseDep) {
                 i -= 2;
                 continue;
             }
@@ -1315,8 +1834,8 @@ function spawnResourceDeposits() {
             });
         }
     });
-    // Spawn starting deposits for Red Keep and Blue Keep
-    const keeps = [ mapCfg.redKeep, mapCfg.blueKeep ];
+    // Spawn starting deposits for all active Keeps
+    const keeps = getActiveKeepCoordList();
     keeps.forEach(keep => {
         const startDeps = [
             { type: "gold", color: 0xffb300 },
@@ -1324,12 +1843,12 @@ function spawnResourceDeposits() {
             { type: "stone", color: 0x78909c },
             { type: "fertile", color: 0x388e3c }
         ];
-        // Distribute evenly around the keep at distance 20-25
+        // Distribute evenly around the keep at distance 20-25 (clamped inside map bounds)
         startDeps.forEach((dep, idx) => {
             const angle = (idx * Math.PI * 2) / 4;
             const dist = 20 + GameRNG.deposits.next() * 5;
-            const dx = keep.x + Math.cos(angle) * dist;
-            const dz = keep.z + Math.sin(angle) * dist;
+            const dx = Math.max(-(MAP_HALF_W - 6), Math.min(MAP_HALF_W - 6, keep.x + Math.cos(angle) * dist));
+            const dz = Math.max(-(MAP_HALF_H - 6), Math.min(MAP_HALF_H - 6, keep.z + Math.sin(angle) * dist));
             const r = 2.0; // small enough for exactly 1 building
             const mesh = createDepositMesh(dx, dz, r, dep.color);
             scene.add(mesh);
@@ -1410,11 +1929,17 @@ function growForest() {
         window.__forestInstancedMesh = null;
     }
     const validTreeCoords = [];
+    const treeKeepList = getActiveKeepCoordList();
     for (let i = 0; i < treeCoords.length; i++) {
         const coord = treeCoords[i];
-        const distToRed = Math.hypot(coord.x - mapCfg.redKeep.x, coord.z - mapCfg.redKeep.z);
-        const distToBlue = Math.hypot(coord.x - mapCfg.blueKeep.x, coord.z - mapCfg.blueKeep.z);
-        if (distToRed < forbiddenRadius || distToBlue < forbiddenRadius) continue;
+        let nearKeep = false;
+        for (let ki = 0; ki < treeKeepList.length; ki++) {
+            if (Math.hypot(coord.x - treeKeepList[ki].x, coord.z - treeKeepList[ki].z) < forbiddenRadius) {
+                nearKeep = true;
+                break;
+            }
+        }
+        if (nearKeep) continue;
         validTreeCoords.push(coord);
     }
 
@@ -1488,108 +2013,106 @@ function growForest() {
 function createInitialBases() {
     if (!scene) init();
     GameRNG.resetSimulation();
-    const mapCfg = getMapModeConfig();
-    // Red Base (Player 1)
-    const redKeepX = mapCfg.redKeep.x;
-    const redKeepZ = mapCfg.redKeep.z;
-    const redKeepY = getTerrainHeight(redKeepX, redKeepZ);
-    const redKeep = createEntity("keep", "red", redKeepX, redKeepZ);
-    // Blue Base coords
-    const blueKeepX = mapCfg.blueKeep.x;
-    const blueKeepZ = mapCfg.blueKeep.z;
-    const blueKeepY = getTerrainHeight(blueKeepX, blueKeepZ);
-    const redFlipped = (currentMapMode === "custom" && redKeepX > blueKeepX);
-    if (redFlipped) {
-        redKeep.rotationY = Math.PI;
-        redKeep.mesh.rotation.y = Math.PI;
+    const is2v2 = Boolean(window.matchConfig && window.matchConfig.mode === "2v2");
+    const keepCoords = getMapKeepCoords(currentMapMode, is2v2);
+    const activeFacs = getActiveFactions();
+    window.__botCastleSpawnTiles = {};
+
+    // Ensure matchConfig aligns when 1v1 modes launch directly
+    if (!is2v2 && typeof configureMatch1v1 === "function" && (!window.matchConfig || !window.matchConfig.slots)) {
+        configureMatch1v1(gameDifficulty);
     }
-    const inwardSignX = redKeepX <= blueKeepX ? 1 : -1;
-    const inwardSignZ = redKeepZ <= blueKeepZ ? 1 : -1;
-    // Spawn red King
-    if (currentMapMode === "custom") {
-        createEntity("king", "red", redKeepX + inwardSignX * 5, redKeepZ + inwardSignZ * 5);
-    } else {
-        createEntity("king", "red", redKeepX + 5, redKeepZ + 5);
-    }
-    if (gameDifficulty === "pvp") {
-        const blueKeep = createEntity("keep", "blue", blueKeepX, blueKeepZ);
-        if (!redFlipped) {
-            blueKeep.rotationY = Math.PI;
-            blueKeep.mesh.rotation.y = Math.PI; // Flip door toward map center (symmetric with Red Keep)
-        }
-        if (currentMapMode === "custom") {
-            createEntity("king", "blue", blueKeepX - inwardSignX * 5, blueKeepZ - inwardSignZ * 5);
+
+    for (let fi = 0; fi < activeFacs.length; fi++) {
+        const fac = activeFacs[fi];
+        const slot = (window.matchConfig && window.matchConfig.slots) ? window.matchConfig.slots[fac] : null;
+        const pos = keepCoords[fac] || (fac === "blue" ? keepCoords.blue : keepCoords.red);
+        if (!pos) continue;
+        const kx = pos.x;
+        const kz = pos.z;
+        const isBot = slot ? (slot.controller === "bot") : (fac === "blue" && gameDifficulty !== "pvp");
+        const botDiff = slot ? slot.botDifficulty : gameDifficulty;
+
+        if (isBot && botDiff === "hard") {
+            buildHardBotCastle(kx, kz, fac);
+        } else if (isBot && (botDiff === "easy" || botDiff === "medium")) {
+            buildBotCastle(kx, kz, fac);
         } else {
-            createEntity("king", "blue", blueKeepX - 5, blueKeepZ - 5);
-        }
-    } else if (gameDifficulty === "hard") {
-        buildHardBotCastle(blueKeepX, blueKeepZ);
-    } else if (gameDifficulty !== "test") {
-        buildBotCastle(blueKeepX, blueKeepZ);
-    } else {
-        const blueKeep = createEntity("keep", "blue", blueKeepX, blueKeepZ);
-        if (!redFlipped) {
-            blueKeep.rotationY = Math.PI;
-            blueKeep.mesh.rotation.y = Math.PI; // Flip door to the left side
-        }
-        // Spawn blue King
-        if (currentMapMode === "custom") {
-            createEntity("king", "blue", blueKeepX - inwardSignX * 5, blueKeepZ - inwardSignZ * 5);
-        } else {
-            createEntity("king", "blue", blueKeepX - 5, blueKeepZ - 5);
-        }
-        cacheBlueCastleSpawnTiles(blueKeepX, blueKeepZ);
-    }
-    
-    // Spawn 10 masked assassins on Hard Mode to attack the player's king early
-    if (gameDifficulty === "hard") {
-        const playerKing = entities.find(e => e.type === "king" && e.faction === "red");
-        if (playerKing) {
-            for (let i = 0; i < 10; i++) {
-                let ax, az;
-                if (currentMapMode === "lane") {
-                    const dist = 150 + GameRNG.sim.next() * 10;
-                    ax = Math.min(MAP_HALF_W - 10, redKeepX + dist);
-                    az = Math.max(-(MAP_HALF_H - 6), Math.min(MAP_HALF_H - 6, GameRNG.sim.centered(MAP_HEIGHT - 16)));
-                } else if (currentMapMode === "custom") {
-                    const dxK = blueKeepX - redKeepX;
-                    const dzK = blueKeepZ - redKeepZ;
-                    const keepDist = Math.max(1, Math.hypot(dxK, dzK));
-                    const dirX = dxK / keepDist;
-                    const dirZ = dzK / keepDist;
-                    const perpX = -dirZ;
-                    const perpZ = dirX;
-                    const fwdDist = Math.min(150 + GameRNG.sim.next() * 10, Math.max(30, keepDist * 0.72));
-                    const latSpread = GameRNG.sim.centered(Math.max(24, Math.min(MAP_WIDTH, MAP_HEIGHT) - 16));
-                    ax = Math.max(-(MAP_HALF_W - 6), Math.min(MAP_HALF_W - 6, redKeepX + dirX * fwdDist + perpX * latSpread));
-                    az = Math.max(-(MAP_HALF_H - 6), Math.min(MAP_HALF_H - 6, redKeepZ + dirZ * fwdDist + perpZ * latSpread));
-                } else {
-                    const angle = GameRNG.sim.angle();
-                    const dist = 150 + GameRNG.sim.next() * 10;
-                    ax = redKeepX + Math.cos(angle) * dist;
-                    az = redKeepZ + Math.sin(angle) * dist;
-                }
-                
-                const assassin = createEntity("soldier", "blue", ax, az);
-                if (assassin) {
-                    assassin.killCount = 1; // Give them the mask
-                    applyEquipmentStats(assassin, { weapon: "Assassin", armors: ["cloth"], hasHorse: false });
-                    assassin.targetEntity = null;
-                    assassin.targetPosition = new THREE.Vector3(playerKing.x, playerKing.y, playerKing.z);
-                    assassin.fightMoveDestination = assassin.targetPosition.clone();
-                    assassin.state = "fightmove";
-                    assassin.path = null;
-                    assassin.pathCooldown = 0;
-                }
+            const kEnt = createEntity("keep", fac, kx, kz);
+            const flipDoor = (kx > 0);
+            if (flipDoor) {
+                kEnt.rotationY = Math.PI;
+                kEnt.mesh.rotation.y = Math.PI;
+            }
+            const inwardX = kx <= 0 ? 1 : -1;
+            const inwardZ = kz <= 0 ? 1 : -1;
+            createEntity("king", fac, kx + inwardX * 5, kz + inwardZ * 5);
+            if (isBot) {
+                cacheBotCastleSpawnTiles(fac, kx, kz);
             }
         }
     }
 
-    // Adjust camera initial focus on local player's keep
-    if (localFaction === "blue") {
-        cameraLookAt.set(blueKeepX, blueKeepY, blueKeepZ);
-    } else {
-        cameraLookAt.set(redKeepX, redKeepY, redKeepZ);
+    if (typeof resetBotStates === "function") resetBotStates();
+
+    // Spawn 10 masked assassins per Hard bot targeting its nearest enemy King
+    for (let fi = 0; fi < activeFacs.length; fi++) {
+        const fac = activeFacs[fi];
+        if (!isBotFaction(fac) || getBotDifficulty(fac) !== "hard") continue;
+        const botPos = keepCoords[fac];
+        if (!botPos) continue;
+        let targetKing = null;
+        let minDist = Infinity;
+        for (let ei = 0; ei < entities.length; ei++) {
+            const e = entities[ei];
+            if (e.type === "king" && e.state !== "dead" && areEnemies(fac, e.faction)) {
+                const d = Math.hypot(e.x - botPos.x, e.z - botPos.z);
+                if (d < minDist) { minDist = d; targetKing = e; }
+            }
+        }
+        if (!targetKing) continue;
+        const targetPos = keepCoords[targetKing.faction] || { x: targetKing.x, z: targetKing.z };
+        for (let i = 0; i < 10; i++) {
+            let ax, az;
+            if (currentMapMode === "lane") {
+                const dist = 150 + GameRNG.sim.next() * 10;
+                const dirSign = botPos.x >= targetPos.x ? 1 : -1;
+                ax = Math.max(-(MAP_HALF_W - 10), Math.min(MAP_HALF_W - 10, targetPos.x + dirSign * dist));
+                az = Math.max(-(MAP_HALF_H - 6), Math.min(MAP_HALF_H - 6, GameRNG.sim.centered(MAP_HEIGHT - 16)));
+            } else if (currentMapMode === "custom" || is2v2) {
+                const dxK = botPos.x - targetPos.x;
+                const dzK = botPos.z - targetPos.z;
+                const keepDist = Math.max(1, Math.hypot(dxK, dzK));
+                const dirX = dxK / keepDist;
+                const dirZ = dzK / keepDist;
+                const perpX = -dirZ;
+                const perpZ = dirX;
+                const fwdDist = Math.min(150 + GameRNG.sim.next() * 10, Math.max(30, keepDist * 0.72));
+                const latSpread = GameRNG.sim.centered(Math.max(24, Math.min(MAP_WIDTH, MAP_HEIGHT) - 16));
+                ax = Math.max(-(MAP_HALF_W - 6), Math.min(MAP_HALF_W - 6, targetPos.x + dirX * fwdDist + perpX * latSpread));
+                az = Math.max(-(MAP_HALF_H - 6), Math.min(MAP_HALF_H - 6, targetPos.z + dirZ * fwdDist + perpZ * latSpread));
+            } else {
+                const angle = GameRNG.sim.angle();
+                const dist = 150 + GameRNG.sim.next() * 10;
+                ax = Math.max(-(MAP_HALF_W - 6), Math.min(MAP_HALF_W - 6, targetPos.x + Math.cos(angle) * dist));
+                az = Math.max(-(MAP_HALF_H - 6), Math.min(MAP_HALF_H - 6, targetPos.z + Math.sin(angle) * dist));
+            }
+            const assassin = createEntity("soldier", fac, ax, az);
+            if (assassin) {
+                assassin.killCount = 1; // Give them the mask
+                applyEquipmentStats(assassin, { weapon: "Assassin", armors: ["cloth"], hasHorse: false });
+                assassin.targetEntity = null;
+                assassin.targetPosition = new THREE.Vector3(targetKing.x, targetKing.y, targetKing.z);
+                assassin.fightMoveDestination = assassin.targetPosition.clone();
+                assassin.state = "fightmove";
+                assassin.path = null;
+                assassin.pathCooldown = 0;
+            }
+        }
     }
+
+    // Focus camera on local player's keep
+    const localPos = keepCoords[localFaction] || keepCoords.red || { x: -80, z: -40 };
+    cameraLookAt.set(localPos.x, getTerrainHeight(localPos.x, localPos.z), localPos.z);
     updateCameraPosition();
 }

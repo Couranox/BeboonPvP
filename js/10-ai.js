@@ -1,31 +1,76 @@
-// --- BLUE FACTION AI ---
-let aiActionTimer = 5.0;
-function runAI(deltaTime) {
-    if (isGameOver) return;
-    aiActionTimer -= deltaTime;
-    if (aiActionTimer > 0) return;
-    aiActionTimer = 10.0 + GameRNG.sim.next() * 10.0;
-    const blueKeep = (window.__gameStateCache ? window.__gameStateCache.blueKeep : null);
-    const blueKing = entities.find(e => e.type === "king" && e.faction === "blue");
-    if (!blueKeep || !blueKing) return;
-    const bluePeasants = entities.filter(e => e.type === "peasant" && e.faction === "blue" && e.state !== "dead");
-    const blueSoldiers = entities.filter(e => e.type === "soldier" && e.faction === "blue" && e.state !== "dead");
-    const blueHouses = (window.__gameStateCache ? window.__gameStateCache.blueHouses : entities.filter(e => e.type === "house" && e.faction === "blue" && e.state !== "dead"));
-    const blueBarracks = (window.__gameStateCache ? window.__gameStateCache.blueBarracks : entities.filter(e => e.type === "barracks" && e.faction === "blue" && e.state !== "dead"));
+// --- MULTI-FACTION BOT AI ---
+let botStates = {};
+let aiActionTimer = 5.0; // Legacy alias
+
+function createBotState(difficulty) {
+    const diff = difficulty || "easy";
+    let initCount = 1;
+    if (diff === "medium") initCount = 3;
+    else if (diff === "hard") initCount = 7;
+    else if (diff === "test") initCount = 0;
+    return {
+        difficulty: diff,
+        actionTimer: 5.0,
+        waveTimer: 60.0,
+        waveCount: initCount,
+        pendingSpawns: 0,
+        spawnTimer: 0,
+        aiTimer: 10.0,
+        releaseQueue: [],
+        cachedTargets: null
+    };
+}
+
+function getBotState(fac) {
+    if (!botStates[fac]) {
+        const diff = (typeof getBotDifficulty === "function" && getBotDifficulty(fac)) || gameDifficulty || "easy";
+        botStates[fac] = createBotState(diff);
+    }
+    return botStates[fac];
+}
+
+function resetBotStates() {
+    botStates = {};
+    const active = (typeof getActiveFactions === "function") ? getActiveFactions() : ["red", "blue"];
+    for (let i = 0; i < active.length; i++) {
+        const fac = active[i];
+        if (typeof isBotFaction === "function" && isBotFaction(fac)) {
+            botStates[fac] = createBotState(getBotDifficulty(fac));
+        }
+    }
+    waveReleaseQueue = [];
+    cachedWaveTargets = null;
+    aiActionTimer = 5.0;
+}
+window.resetBotStates = resetBotStates;
+
+function runTestAIForFaction(botFac, deltaTime) {
+    const st = getBotState(botFac);
+    st.actionTimer -= deltaTime;
+    if (st.actionTimer > 0) return;
+    st.actionTimer = 10.0 + GameRNG.sim.next() * 10.0;
+    const ownKeep = getFactionKeep(botFac);
+    const ownKing = entities.find(e => e.type === "king" && e.faction === botFac && e.state !== "dead");
+    if (!ownKeep || !ownKing) return;
+    const ownPeasants = entities.filter(e => e.type === "peasant" && e.faction === botFac && e.state !== "dead");
+    const ownSoldiers = entities.filter(e => e.type === "soldier" && e.faction === botFac && e.state !== "dead");
+    const gsc = window.__gameStateCache;
+    const ownHouses = (gsc && gsc.houses && gsc.houses[botFac]) ? gsc.houses[botFac] : entities.filter(e => e.type === "house" && e.faction === botFac && e.state !== "dead");
+    const ownBarracks = (gsc && gsc.barracks && gsc.barracks[botFac]) ? gsc.barracks[botFac] : entities.filter(e => e.type === "barracks" && e.faction === botFac && e.state !== "dead");
     // Base Construction
-    if (blueHouses.length < 2) {
+    if (ownHouses.length < 2) {
         const angle = GameRNG.sim.angle();
         const dist = 6 + GameRNG.sim.next() * 8;
-        createEntity("house", "blue", blueKeep.x + Math.cos(angle) * dist, blueKeep.z + Math.sin(angle) * dist);
-    } else if (blueBarracks.length === 0) {
+        createEntity("house", botFac, ownKeep.x + Math.cos(angle) * dist, ownKeep.z + Math.sin(angle) * dist);
+    } else if (ownBarracks.length === 0) {
         const angle = GameRNG.sim.angle();
         const dist = 7 + GameRNG.sim.next() * 6;
-        createEntity("barracks", "blue", blueKeep.x + Math.cos(angle) * dist, blueKeep.z + Math.sin(angle) * dist);
+        createEntity("barracks", botFac, ownKeep.x + Math.cos(angle) * dist, ownKeep.z + Math.sin(angle) * dist);
     }
     // AI unit training (skips inventory check)
-    if (blueBarracks.length > 0 && bluePeasants.length > 3) {
-        const b = GameRNG.sim.pick(blueBarracks);
-        const p = bluePeasants.find(e => e.state === "wander");
+    if (ownBarracks.length > 0 && ownPeasants.length > 3) {
+        const b = GameRNG.sim.pick(ownBarracks);
+        const p = ownPeasants.find(e => e.state === "wander");
         if (p && b) {
             p.state = "training";
             p.targetBarracks = b;
@@ -38,33 +83,52 @@ function runAI(deltaTime) {
             p.targetPosition = new THREE.Vector3(rx, getTerrainHeight(rx, rz), rz);
         }
     }
-    // Attack Waves
-    if (blueSoldiers.length >= 4) {
-        const playerKing = entities.find(e => e.type === "king" && e.faction === "red");
-        if (playerKing) {
-            blueSoldiers.forEach(soldier => {
+    // Attack Waves (nearest living enemy King)
+    if (ownSoldiers.length >= 4) {
+        let enemyKing = null;
+        let minDist = Infinity;
+        for (let i = 0; i < entities.length; i++) {
+            const e = entities[i];
+            if (e.type === "king" && e.state !== "dead" && areEnemies(botFac, e.faction)) {
+                const d = Math.hypot(e.x - ownKeep.x, e.z - ownKeep.z);
+                if (d < minDist) { minDist = d; enemyKing = e; }
+            }
+        }
+        if (enemyKing) {
+            ownSoldiers.forEach(soldier => {
                 if (soldier.state !== "fightmove") {
                     soldier.targetEntity = null;
-                    soldier.targetPosition = new THREE.Vector3(playerKing.x, playerKing.y, playerKing.z);
+                    soldier.targetPosition = new THREE.Vector3(enemyKing.x, enemyKing.y, enemyKing.z);
                     soldier.fightMoveDestination = soldier.targetPosition.clone();
                     soldier.state = "fightmove";
                     soldier.path = null;
                     soldier.pathCooldown = 0;
                 }
             });
-            showStatusLog("Blue faction is launching an attack wave!", "warning");
-            if (typeof playSfx === "function") playSfx("wave_horn");
+            const label = getFactionName(botFac) + (areAllies(botFac, localFaction) ? " (Ally)" : "");
+            showStatusLog(`${label} is launching an attack wave!`, "warning");
+            if (areEnemies(botFac, localFaction) && typeof playSfx === "function") playSfx("wave_horn");
         }
     }
 }
-function dispatchUnitToCourtyardStaging(u) {
+
+function dispatchUnitToCourtyardStaging(u, botFac) {
+    const fac = botFac || (u ? u.faction : "blue");
     u.isWaveUnit = "building";
-    if (!window.__blueCastleSpawnTiles || window.__blueCastleSpawnTiles.length === 0) {
-        const blueKeep = (window.__gameStateCache ? window.__gameStateCache.blueKeep : null);
-        if (blueKeep) cacheBlueCastleSpawnTiles(blueKeep.x, blueKeep.z);
+    if (!window.__botCastleSpawnTiles) window.__botCastleSpawnTiles = {};
+    let tiles = window.__botCastleSpawnTiles[fac];
+    if (!tiles || tiles.length === 0) {
+        const ownKeep = getFactionKeep(fac);
+        if (ownKeep && typeof cacheBotCastleSpawnTiles === "function") {
+            cacheBotCastleSpawnTiles(fac, ownKeep.x, ownKeep.z);
+            tiles = window.__botCastleSpawnTiles[fac];
+        } else if (ownKeep && typeof cacheBlueCastleSpawnTiles === "function" && fac === "blue") {
+            cacheBlueCastleSpawnTiles(ownKeep.x, ownKeep.z);
+            tiles = window.__blueCastleSpawnTiles;
+        }
     }
-    if (window.__blueCastleSpawnTiles && window.__blueCastleSpawnTiles.length > 0) {
-        const dest = GameRNG.sim.pick(window.__blueCastleSpawnTiles);
+    if (tiles && tiles.length > 0) {
+        const dest = GameRNG.sim.pick(tiles);
         u.targetEntity = null;
         u.targetPosition = new THREE.Vector3(dest.x, getTerrainHeight(dest.x, dest.z), dest.z);
         u.fightMoveDestination = u.targetPosition.clone();
@@ -76,19 +140,24 @@ function dispatchUnitToCourtyardStaging(u) {
     }
 }
 
-function spawnHardBotUnit() {
-    const blueKeep = (window.__gameStateCache ? window.__gameStateCache.blueKeep : null);
-    if (!blueKeep) return;
-    
-    if (gameDifficulty === "easy") {
+function spawnHardBotUnit(botFac, diffOverride) {
+    const fac = botFac || "blue";
+    const diff = diffOverride || getBotDifficulty(fac) || gameDifficulty || "easy";
+    const ownKeep = getFactionKeep(fac);
+    if (!ownKeep) return;
+    const inwardX = ownKeep.x <= 0 ? 1 : -1;
+    const spawnX = Math.max(-(MAP_HALF_W - 4), Math.min(MAP_HALF_W - 4, ownKeep.x + inwardX * 8));
+    const spawnZ = ownKeep.z;
+
+    if (diff === "easy") {
         const siegeChance = 0.025;
         const isSiege = GameRNG.sim.next() < siegeChance;
         if (isSiege) {
             const types = ["siege_catapult", "siege_ballista", "siege_trebuchet", "siege_shield", "siege_mangonel", "siege_ram"];
-            const u = createEntity(GameRNG.sim.pick(types), "blue", blueKeep.x + 8, blueKeep.z);
-            dispatchUnitToCourtyardStaging(u);
+            const u = createEntity(GameRNG.sim.pick(types), fac, spawnX, spawnZ);
+            dispatchUnitToCourtyardStaging(u, fac);
         } else {
-            const u = createEntity("soldier", "blue", blueKeep.x + 8, blueKeep.z);
+            const u = createEntity("soldier", fac, spawnX, spawnZ);
             let config = { weapon: "Sword", armors: [], hasHorse: false };
             if (GameRNG.sim.next() < 0.25) {
                 const mercenaries = ["Grunt", "Slinger", "Spy", "Thug", "Brute", "Assassin", "Doppelsoldner", "RoyalKnight"];
@@ -108,23 +177,23 @@ function spawnHardBotUnit() {
             }
             if (GameRNG.sim.next() < 0.5) config.armors = [];
             applyEquipmentStats(u, config);
-            dispatchUnitToCourtyardStaging(u);
+            dispatchUnitToCourtyardStaging(u, fac);
         }
     } else {
         const rType = GameRNG.sim.next();
         if (rType < 0.05) {
             const types = ["siege_catapult", "siege_ballista", "siege_trebuchet", "siege_shield", "siege_mangonel", "siege_ram"];
-            const u = createEntity(GameRNG.sim.pick(types), "blue", blueKeep.x + 8, blueKeep.z);
-            dispatchUnitToCourtyardStaging(u);
+            const u = createEntity(GameRNG.sim.pick(types), fac, spawnX, spawnZ);
+            dispatchUnitToCourtyardStaging(u, fac);
         } else if (rType < 0.25) {
-            const u = createEntity("soldier", "blue", blueKeep.x + 8, blueKeep.z);
+            const u = createEntity("soldier", fac, spawnX, spawnZ);
             let config = { weapon: "Sword", armors: [], hasHorse: false };
             const mercenaries = ["Grunt", "Slinger", "Spy", "Thug", "Brute", "Assassin", "Doppelsoldner", "RoyalKnight"];
             config.weapon = GameRNG.sim.pick(mercenaries);
             applyEquipmentStats(u, config);
-            dispatchUnitToCourtyardStaging(u);
+            dispatchUnitToCourtyardStaging(u, fac);
         } else {
-            const u = createEntity("soldier", "blue", blueKeep.x + 8, blueKeep.z);
+            const u = createEntity("soldier", fac, spawnX, spawnZ);
             let config = { weapon: "Sword", armors: [], hasHorse: false };
             const validWeapons = ["Spear", "Pike", "Halberd", "Poleaxe", "Axe", "Sword", "Mace", "Short Bow", "Longbow", "Crossbow"];
             config.weapon = GameRNG.sim.pick(validWeapons);
@@ -138,79 +207,123 @@ function spawnHardBotUnit() {
             if (config.weapon === "Short Bow") horseChance += 0.42;
             config.hasHorse = GameRNG.sim.next() < horseChance;
             applyEquipmentStats(u, config);
-            dispatchUnitToCourtyardStaging(u);
+            dispatchUnitToCourtyardStaging(u, fac);
         }
     }
 }
 
-function getWaveTargets() {
-    const redKeep = (window.__gameStateCache ? window.__gameStateCache.redKeep : null) || 
-                    (window.__buildings ? window.__buildings.find(e => e.type === "keep" && e.faction === "red" && !e.isPlanned && e.state !== "dead") : entities.find(e => e.type === "keep" && e.faction === "red" && !e.isPlanned && e.state !== "dead"));
+function getWaveTargets(botFac) {
+    const fac = botFac || "blue";
+    const ownKeep = getFactionKeep(fac);
+    const refX = ownKeep ? ownKeep.x : 0;
+    const refZ = ownKeep ? ownKeep.z : 0;
+
+    // Pick nearest living enemy Keep
+    let targetKeep = null;
+    let bestKeepDist = Infinity;
+    const alive = (typeof getAliveFactions === "function") ? getAliveFactions() : ["red", "blue"];
+    for (let i = 0; i < alive.length; i++) {
+        const ef = alive[i];
+        if (!areEnemies(fac, ef)) continue;
+        const ek = getFactionKeep(ef);
+        if (!ek || ek.state === "dead" || ek.isPlanned) continue;
+        const d = Math.hypot(ek.x - refX, ek.z - refZ);
+        if (d < bestKeepDist) { bestKeepDist = d; targetKeep = ek; }
+    }
+
     const srcList = window.__activeUnits || entities;
-    const redKing = srcList.find(e => e.type === "king" && e.faction === "red");
-    let furthestRedUnit = null;
+    let targetKing = null;
+    let bestKingDist = Infinity;
+    let furthestEnemyUnit = null;
     let maxDist = -1;
     let frontmostRanged = null;
     let minDist = Infinity;
-    const redPeasants = [];
+    const enemyPeasants = [];
 
     for (let i = 0; i < srcList.length; i++) {
         const e = srcList[i];
         if (e.state === "dead" || e.isSimHidden) continue;
-        if (e.faction === "red") {
-            if (e.type === "peasant") redPeasants.push(e);
-            if (redKeep && (e.type === "military" || e.type === "peasant" || e.type === "soldier")) {
-                const d = Math.hypot(e.x - redKeep.x, e.z - redKeep.z);
-                if (d > maxDist) { maxDist = d; furthestRedUnit = e; }
+        if (areEnemies(fac, e.faction)) {
+            if (e.type === "king") {
+                const dk = Math.hypot(e.x - refX, e.z - refZ);
+                if (dk < bestKingDist) { bestKingDist = dk; targetKing = e; }
             }
-        } else if (e.faction === "blue") {
-            if (redKeep && (e.weapon === "Short Bow" || e.weapon === "Longbow" || e.weapon === "Crossbow")) {
-                const d = Math.hypot(e.x - redKeep.x, e.z - redKeep.z);
+            if (e.type === "peasant") enemyPeasants.push(e);
+            if (targetKeep && (e.type === "military" || e.type === "peasant" || e.type === "soldier")) {
+                const d = Math.hypot(e.x - targetKeep.x, e.z - targetKeep.z);
+                if (d > maxDist) { maxDist = d; furthestEnemyUnit = e; }
+            }
+        } else if (e.faction === fac) {
+            if (targetKeep && (e.weapon === "Short Bow" || e.weapon === "Longbow" || e.weapon === "Crossbow")) {
+                const d = Math.hypot(e.x - targetKeep.x, e.z - targetKeep.z);
                 if (d < minDist) { minDist = d; frontmostRanged = e; }
             }
         }
     }
-    return { redKeep, redKing, furthestRedUnit, frontmostRanged, redPeasants };
+    return {
+        targetKeep,
+        targetKing,
+        furthestEnemyUnit,
+        frontmostRanged,
+        enemyPeasants,
+        // Legacy aliases
+        redKeep: targetKeep,
+        redKing: targetKing,
+        furthestRedUnit: furthestEnemyUnit,
+        redPeasants: enemyPeasants
+    };
 }
 
-function assignWaveUnitTarget(u, targets) {
-    if (!targets) targets = getWaveTargets();
-    const { redKeep, redKing, furthestRedUnit, frontmostRanged, redPeasants } = targets;
-    const blueKeep = (window.__gameStateCache ? window.__gameStateCache.blueKeep : null);
+function assignWaveUnitTarget(u, botFacOrTargets, maybeTargets) {
+    let botFac = u ? u.faction : "blue";
+    let targets = null;
+    if (typeof botFacOrTargets === "string") {
+        botFac = botFacOrTargets;
+        targets = maybeTargets;
+    } else {
+        targets = botFacOrTargets;
+    }
+    if (!targets) targets = getWaveTargets(botFac);
+    const { targetKeep, targetKing, furthestEnemyUnit, frontmostRanged, enemyPeasants } = targets;
+    const ownKeep = getFactionKeep(botFac);
     let target = null;
-    if (u.hasHorse && redKeep) {
-        if (!u.flankPoint && blueKeep) {
+    if (u.hasHorse && targetKeep) {
+        if (!u.flankPoint && ownKeep) {
             const isTop = GameRNG.sim.next() < 0.5;
-            if (typeof currentMapMode !== "undefined" && currentMapMode === "lane") {
-                const edgeZ = isTop ? -(MAP_HALF_H - 8) : (MAP_HALF_H - 8);
-                const startFlankX = blueKeep.x - 25;
-                u.flankPoint = new THREE.Vector3(startFlankX, getTerrainHeight(startFlankX, edgeZ), edgeZ);
-                u.flankPoint2 = new THREE.Vector3(redKeep.x, getTerrainHeight(redKeep.x, edgeZ), edgeZ);
-            } else if (typeof currentMapMode !== "undefined" && currentMapMode === "custom") {
-                const dx = redKeep.x - blueKeep.x;
-                const dz = redKeep.z - blueKeep.z;
+            if (typeof currentMapMode !== "undefined" && (currentMapMode === "lane" || currentMapMode === "custom")) {
+                const dx = targetKeep.x - ownKeep.x;
+                const dz = targetKeep.z - ownKeep.z;
                 const clampX = (v) => Math.max(-(MAP_HALF_W - 8), Math.min(MAP_HALF_W - 8, v));
                 const clampZ = (v) => Math.max(-(MAP_HALF_H - 8), Math.min(MAP_HALF_H - 8, v));
                 if (Math.abs(dx) >= Math.abs(dz)) {
                     const edgeZ = isTop ? -(MAP_HALF_H - 8) : (MAP_HALF_H - 8);
                     const stepX = (dx >= 0 ? 1 : -1) * Math.min(25, Math.abs(dx) * 0.25);
-                    const p1x = clampX(blueKeep.x + stepX);
-                    const p2x = clampX(redKeep.x);
+                    const p1x = clampX(ownKeep.x + stepX);
+                    const p2x = clampX(targetKeep.x);
                     u.flankPoint = new THREE.Vector3(p1x, getTerrainHeight(p1x, edgeZ), edgeZ);
                     u.flankPoint2 = new THREE.Vector3(p2x, getTerrainHeight(p2x, edgeZ), edgeZ);
                 } else {
                     const edgeX = isTop ? -(MAP_HALF_W - 8) : (MAP_HALF_W - 8);
                     const stepZ = (dz >= 0 ? 1 : -1) * Math.min(25, Math.abs(dz) * 0.25);
-                    const p1z = clampZ(blueKeep.z + stepZ);
-                    const p2z = clampZ(redKeep.z);
+                    const p1z = clampZ(ownKeep.z + stepZ);
+                    const p2z = clampZ(targetKeep.z);
                     u.flankPoint = new THREE.Vector3(edgeX, getTerrainHeight(edgeX, p1z), p1z);
                     u.flankPoint2 = new THREE.Vector3(edgeX, getTerrainHeight(edgeX, p2z), p2z);
                 }
-            } else if (isTop) {
-                u.flankPoint = new THREE.Vector3(blueKeep.x, getTerrainHeight(blueKeep.x, redKeep.z - 30), redKeep.z - 30);
-                u.flankPoint2 = null;
             } else {
-                u.flankPoint = new THREE.Vector3(redKeep.x - 30, getTerrainHeight(redKeep.x - 30, blueKeep.z), blueKeep.z);
+                const clampX = (v) => Math.max(-(MAP_HALF_W - 8), Math.min(MAP_HALF_W - 8, v));
+                const clampZ = (v) => Math.max(-(MAP_HALF_H - 8), Math.min(MAP_HALF_H - 8, v));
+                const offZ = (targetKeep.z <= ownKeep.z ? -30 : 30);
+                const offX = (targetKeep.x <= ownKeep.x ? -30 : 30);
+                if (isTop) {
+                    const fx = clampX(ownKeep.x);
+                    const fz = clampZ(targetKeep.z + offZ);
+                    u.flankPoint = new THREE.Vector3(fx, getTerrainHeight(fx, fz), fz);
+                } else {
+                    const fx = clampX(targetKeep.x + offX);
+                    const fz = clampZ(ownKeep.z);
+                    u.flankPoint = new THREE.Vector3(fx, getTerrainHeight(fx, fz), fz);
+                }
                 u.flankPoint2 = null;
             }
         }
@@ -227,17 +340,17 @@ function assignWaveUnitTarget(u, targets) {
             }
         }
         if (!target || u.flankReached) {
-            target = furthestRedUnit;
+            target = furthestEnemyUnit;
         }
     } else if (u.type === "siege_catapult" || u.type === "siege_trebuchet" || u.type === "siege_ballista" || u.type === "siege_mangonel" || u.type === "siege_ram" || u.type === "siege_tower") {
-        target = redKeep;
-    } else if (u.type === "siege_shield" && redKeep) {
+        target = targetKeep;
+    } else if (u.type === "siege_shield" && targetKeep) {
         if (frontmostRanged) {
-            const dirX = redKeep.x - frontmostRanged.x;
-            const dirZ = redKeep.z - frontmostRanged.z;
+            const dirX = targetKeep.x - frontmostRanged.x;
+            const dirZ = targetKeep.z - frontmostRanged.z;
             const len = Math.hypot(dirX, dirZ);
             if (len > 0.1) {
-                const pushDist = 3.0; // Place shield 3 units in front
+                const pushDist = 3.0;
                 u.targetEntity = null;
                 u.targetPosition = new THREE.Vector3(
                     frontmostRanged.x + (dirX / len) * pushDist,
@@ -248,129 +361,139 @@ function assignWaveUnitTarget(u, targets) {
                 u.state = "fightmove";
                 u.path = null;
                 u.pathCooldown = 0;
-                return; // Skip standard target assignment
+                return;
             }
         }
-        target = redKeep;
+        target = targetKeep;
     } else if (u.weapon === "Sword") {
-        if (redPeasants.length > 0) {
-            target = GameRNG.sim.pick(redPeasants);
+        if (enemyPeasants.length > 0) {
+            target = GameRNG.sim.pick(enemyPeasants);
         }
     }
     if (!target) {
         if (u.type === "siege_ram" || u.type === "siege_tower") {
-            const enemyBldg = entities.find(e => e.faction === "red" && e.state !== "dead" && isStructureEntity(e));
-            target = enemyBldg || redKeep;
+            const enemyBldg = entities.find(e => areEnemies(botFac, e.faction) && e.state !== "dead" && isStructureEntity(e));
+            target = enemyBldg || targetKeep;
         } else {
-            target = redKeep || redKing;
+            target = targetKeep || targetKing;
         }
     }
     if (target) {
-        u.targetEntity = null; // Free up targetEntity so handleCombat can auto-acquire from max range
+        u.targetEntity = null;
         u.targetPosition = new THREE.Vector3(target.x, target.y, target.z);
         u.fightMoveDestination = u.targetPosition.clone();
         u.state = "fightmove";
         u.path = null;
         u.pathCooldown = 0;
-        if (target === redKeep && u.weapon !== "Assassin" && !u.hasHorse) {
-            u.useFlowfield = "redKeep";
+        if (target === targetKeep && u.weapon !== "Assassin" && !u.hasHorse && targetKeep && targetKeep.faction) {
+            u.useFlowfield = targetKeep.faction;
         } else {
             u.useFlowfield = null;
         }
     }
 }
 
-function runHardModeAI(deltaTime) {
-    if (isGameOver) return;
+function runWaveBotAIForFaction(botFac, deltaTime) {
+    const st = getBotState(botFac);
+    const diff = st.difficulty;
 
-    if (pendingHardBotSpawns > 0) {
-        hardBotSpawnTimer -= deltaTime;
-        if (hardBotSpawnTimer <= 0) {
-            spawnHardBotUnit();
-            pendingHardBotSpawns--;
-            const waveDuration = gameDifficulty === "easy" ? 120.0 : 60.0;
-            hardBotSpawnTimer = waveDuration / hardBotWaveCount; 
+    if (st.pendingSpawns > 0) {
+        st.spawnTimer -= deltaTime;
+        if (st.spawnTimer <= 0) {
+            spawnHardBotUnit(botFac, diff);
+            st.pendingSpawns--;
+            const waveDuration = diff === "easy" ? 120.0 : 60.0;
+            st.spawnTimer = waveDuration / Math.max(1, st.waveCount);
         }
     }
 
     // Wave Spawning Trigger
-    hardBotWaveTimer -= deltaTime;
-    if (hardBotWaveTimer <= 0) {
-        hardBotWaveTimer = gameDifficulty === "easy" ? 120.0 : 60.0;
-        
-        // Enqueue staging units for staggered 1-unit-per-frame release
-        waveReleaseQueue = [];
-        entities.forEach(u => {
-            if (u.faction === "blue" && u.state !== "dead" && u.isWaveUnit === "building") {
-                waveReleaseQueue.push(u);
-            }
-        });
-        cachedWaveTargets = getWaveTargets();
-        
-        pendingHardBotSpawns = hardBotWaveCount;
-        hardBotSpawnTimer = 0;
-        hardBotAiTimer = 10.0 + GameRNG.sim.next() * 10.0;
+    st.waveTimer -= deltaTime;
+    if (st.waveTimer <= 0) {
+        st.waveTimer = diff === "easy" ? 120.0 : 60.0;
 
-        if (gameDifficulty === "medium" || gameDifficulty === "easy") {
-            hardBotWaveCount += 1;
-        } else {
-            hardBotWaveCount += 2;
+        st.releaseQueue = [];
+        for (let i = 0; i < entities.length; i++) {
+            const u = entities[i];
+            if (u.faction === botFac && u.state !== "dead" && u.isWaveUnit === "building") {
+                st.releaseQueue.push(u);
+            }
         }
-        showStatusLog("A hostile wave is approaching!", "warning");
-        if (typeof playSfx === "function") playSfx("wave_horn");
+        st.cachedTargets = getWaveTargets(botFac);
+
+        st.pendingSpawns = st.waveCount;
+        st.spawnTimer = 0;
+        st.aiTimer = 10.0 + GameRNG.sim.next() * 10.0;
+
+        if (diff === "medium" || diff === "easy") {
+            st.waveCount += 1;
+        } else {
+            st.waveCount += 2;
+        }
+        const fName = getFactionName(botFac);
+        if (areAllies(botFac, localFaction)) {
+            showStatusLog(`${fName} (Ally) is launching a wave!`, "warning");
+        } else {
+            showStatusLog(`${fName} is launching a hostile wave!`, "warning");
+            if (typeof playSfx === "function") playSfx("wave_horn");
+        }
     }
 
     // Staggered Wave Release: 1 unit per frame
-    if (waveReleaseQueue.length > 0) {
-        const u = waveReleaseQueue.shift();
+    if (st.releaseQueue.length > 0) {
+        const u = st.releaseQueue.shift();
         if (u && u.state !== "dead" && !u.isSimHidden) {
             u.isWaveUnit = true;
-            if (!cachedWaveTargets || (gameFrameCount % 60 === 0)) {
-                cachedWaveTargets = getWaveTargets();
+            if (!st.cachedTargets || (gameFrameCount % 60 === 0)) {
+                st.cachedTargets = getWaveTargets(botFac);
             }
-            assignWaveUnitTarget(u, cachedWaveTargets);
+            assignWaveUnitTarget(u, botFac, st.cachedTargets);
         }
     }
 
-    // Fast cavalry flank waypoint advancement (prevents pausing between edge-hug legs)
+    // Fast cavalry flank waypoint advancement
     if (gameFrameCount % 15 === 0) {
         const activeList = window.__activeUnits || entities;
         for (let i = 0; i < activeList.length; i++) {
             const u = activeList[i];
-            if (u.faction === "blue" && u.state !== "dead" && u.isWaveUnit === true && u.hasHorse && u.flankPoint && !u.flankReached) {
+            if (u.faction === botFac && u.state !== "dead" && u.isWaveUnit === true && u.hasHorse && u.flankPoint && !u.flankReached) {
                 const distToFlank = Math.hypot(u.x - u.flankPoint.x, u.z - u.flankPoint.z);
                 if (distToFlank <= 15.0) {
-                    if (!cachedWaveTargets) cachedWaveTargets = getWaveTargets();
-                    assignWaveUnitTarget(u, cachedWaveTargets);
+                    if (!st.cachedTargets) st.cachedTargets = getWaveTargets(botFac);
+                    assignWaveUnitTarget(u, botFac, st.cachedTargets);
                 }
             }
         }
     }
 
     // AI Periodic Retargeting Logic
-    hardBotAiTimer -= deltaTime;
-    if (hardBotAiTimer <= 0) {
-        hardBotAiTimer = 10.0 + GameRNG.sim.next() * 10.0;
-        cachedWaveTargets = getWaveTargets();
-        entities.forEach(u => {
-            if (u.faction === "blue" && u.state !== "dead" && u.isWaveUnit !== "building" && (u.isWaveUnit === true || (u.type && u.type.startsWith("siege_")))) {
-                assignWaveUnitTarget(u, cachedWaveTargets);
+    st.aiTimer -= deltaTime;
+    if (st.aiTimer <= 0) {
+        st.aiTimer = 10.0 + GameRNG.sim.next() * 10.0;
+        st.cachedTargets = getWaveTargets(botFac);
+        for (let i = 0; i < entities.length; i++) {
+            const u = entities[i];
+            if (u.faction === botFac && u.state !== "dead" && u.isWaveUnit !== "building" && (u.isWaveUnit === true || (u.type && u.type.startsWith("siege_")))) {
+                assignWaveUnitTarget(u, botFac, st.cachedTargets);
             }
-        });
+        }
     }
-    // Spear/Pike/Halberd Kiting logic
-    entities.forEach(u => {
-        if (u.faction === "blue" && u.kiteTimer > 0) {
+
+    // Spear/Pike/Halberd & Ranged Kiting logic
+    const activeUnitsList = window.__activeUnits || entities;
+    for (let i = 0; i < activeUnitsList.length; i++) {
+        const u = activeUnitsList[i];
+        if (u.faction === botFac && u.kiteTimer > 0) {
             u.kiteTimer -= deltaTime;
             if (u.kiteTimer > 0) {
                 if (u.state !== "moving" || !u._isKitingFlag) {
                     u.state = "moving";
                     u.targetEntity = null;
-                    u.path = null; // Clear path ONCE when kiting starts
+                    u.path = null;
                     u._isKitingFlag = true;
-                    const blueKeep = window.__gameStateCache ? window.__gameStateCache.blueKeep : (window.__gameStateCache ? window.__gameStateCache.blueKeep : null);
-                    if (blueKeep) {
-                        u.targetPosition = new THREE.Vector3(blueKeep.x, getTerrainHeight(blueKeep.x, blueKeep.z), blueKeep.z);
+                    const ownKeep = getFactionKeep(botFac);
+                    if (ownKeep) {
+                        u.targetPosition = new THREE.Vector3(ownKeep.x, getTerrainHeight(ownKeep.x, ownKeep.z), ownKeep.z);
                     }
                 }
             } else {
@@ -382,5 +505,31 @@ function runHardModeAI(deltaTime) {
                 }
             }
         }
-    });
+    }
+}
+
+function runAllBotAIs(deltaTime) {
+    if (isGameOver) return;
+    const alive = (typeof getAliveFactions === "function") ? getAliveFactions() : ["red", "blue"];
+    for (let i = 0; i < alive.length; i++) {
+        const fac = alive[i];
+        if (typeof isBotFaction === "function" ? !isBotFaction(fac) : (fac !== "blue" || gameDifficulty === "pvp")) continue;
+        const diff = (typeof getBotDifficulty === "function" && getBotDifficulty(fac)) || gameDifficulty;
+        if (diff === "test") {
+            runTestAIForFaction(fac, deltaTime);
+        } else {
+            runWaveBotAIForFaction(fac, deltaTime);
+        }
+    }
+}
+window.runAllBotAIs = runAllBotAIs;
+
+function runAI(deltaTime) {
+    if (isGameOver) return;
+    runAllBotAIs(deltaTime);
+}
+
+function runHardModeAI(deltaTime) {
+    if (isGameOver) return;
+    runAllBotAIs(deltaTime);
 }

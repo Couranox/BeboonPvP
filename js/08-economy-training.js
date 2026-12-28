@@ -1,6 +1,6 @@
 // --- HARVESTING & WORKER SYSTEM LOOPS ---
 function processSoldierQueue(activePeasants) {
-    const factions = ["red", "blue"];
+    const factions = getActiveFactions();
     factions.forEach(faction => {
         const sq = soldierTrainingQueue[faction];
         if (!sq || sq.length === 0) return;
@@ -221,7 +221,7 @@ function convertPeasantToSiegeUnit(peasant, shop) {
     }
 }
 function processSiegeQueue(activePeasants) {
-    const factions = ["red", "blue"];
+    const factions = getActiveFactions();
     factions.forEach(faction => {
         const sq = siegeTrainingQueue[faction];
         if (!sq || sq.length === 0) return;
@@ -266,7 +266,7 @@ function processSiegeQueue(activePeasants) {
     });
 }
 function processConstructionQueue(activePeasants, keeps, filterFn = null) {
-    const factions = ["red", "blue"];
+    const factions = getActiveFactions();
     factions.forEach(faction => {
         let idlePeasants = activePeasants.filter(p => p.faction === faction && (p.state === "wander" || p.state === "going_home" || p.state === "idle"));
         if (idlePeasants.length === 0) {
@@ -434,7 +434,7 @@ function processConstructionQueue(activePeasants, keeps, filterFn = null) {
 function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
     const gsc = (window.__gameStateCache && window.__gameStateCache._tick === simTick) ? window.__gameStateCache : null;
     const keeps = gsc
-        ? [gsc.redKeep, gsc.blueKeep].filter(k => k && !k.isPlanned && k.state !== "dead")
+        ? getActiveFactions().map(f => gsc.keeps ? gsc.keeps[f] : getFactionKeep(f)).filter(k => k && !k.isPlanned && k.state !== "dead")
         : buildings.filter(e => e.type === "keep" && !e.isPlanned);
     const activePeasants = activeUnits.filter(e => e.type === "peasant");
     
@@ -599,10 +599,14 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
     processConstructionQueue(activePeasants, keeps, e => e.type === "house");
     processSoldierQueue(activePeasants);
     processSiegeQueue(activePeasants);
-    const idlePeasantPools = {
-        red: activePeasants.filter(e => e.faction === "red" && (e.state === "wander" || e.state === "going_home" || e.state === "idle" || e.state === "repairing")),
-        blue: isEconomyFaction("blue") ? activePeasants.filter(e => e.faction === "blue" && (e.state === "wander" || e.state === "going_home" || e.state === "idle" || e.state === "repairing")) : []
-    };
+    const idlePeasantPools = {};
+    const _ecoActiveFacs = getActiveFactions();
+    for (let _efi = 0; _efi < _ecoActiveFacs.length; _efi++) {
+        const _ef = _ecoActiveFacs[_efi];
+        idlePeasantPools[_ef] = isEconomyFaction(_ef)
+            ? activePeasants.filter(e => e.faction === _ef && (e.state === "wander" || e.state === "going_home" || e.state === "idle" || e.state === "repairing"))
+            : [];
+    }
     activePeasants.forEach(p => {
         if ((p.state === "constructing_fetching" || p.state === "constructing_delivering") && p.workerBuilding && p.workerBuilding.isUnreachable) {
             let rType = p.workerBuilding.material || ((p.workerBuilding.type === "wall_column" || p.workerBuilding.type === "gatehouse" || p.workerBuilding.type === "wall_ramp" || p.workerBuilding.type === "tower") ? "stone" : "wood");
@@ -1541,7 +1545,7 @@ function processRepairQueue(activePeasants, keeps) {
         return Math.max(1, Math.ceil(resNeeded / 20));
     }
 
-    const factions = ["red", "blue"];
+    const factions = getActiveFactions();
     factions.forEach(faction => {
         if (!isEconomyFaction(faction)) return;
         const repairSrc = (window.__gameStateCache && window.__gameStateCache._tick === simTick && window.__gameStateCache.markedForRepair[faction])

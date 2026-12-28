@@ -329,7 +329,7 @@ const PvpCommands = (function() {
             } else if (mode === "CLOSED") {
                 shouldBeOpen = false;
             } else if (mode === "AUTO") {
-                const enemyNear = entities.some(en => en.faction !== g.faction && en.state !== "dead" && Math.hypot(en.x - g.x, en.z - g.z) <= 7);
+                const enemyNear = entities.some(en => areEnemies(en.faction, g.faction) && en.state !== "dead" && Math.hypot(en.x - g.x, en.z - g.z) <= 7);
                 shouldBeOpen = !enemyNear;
             }
             if (g.isOpen !== shouldBeOpen) {
@@ -606,7 +606,7 @@ const PvpCommands = (function() {
 
     function execute(cmd) {
         if (!cmd || !cmd.type) return;
-        const faction = cmd.faction === "blue" ? "blue" : "red";
+        const faction = isValidFaction(cmd.faction) ? cmd.faction : "red";
         cmd.faction = faction;
         window.__executingPvpCommand = true;
         try {

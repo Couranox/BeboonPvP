@@ -156,6 +156,8 @@ const CUSTOM_MAP_MAX_CELLS = 300000;
 const CUSTOM_KEEP_EDGE_MARGIN = 24;
 const CUSTOM_KEEP_MIN_CENTER_DIST = 26;
 
+const CUSTOM_KEEP_MIN_PAIR_DIST = 44;
+
 function sanitizeCustomMapSpec(spec) {
     const src = (spec && typeof spec === "object") ? spec : {};
     let w = Number(src.width);
@@ -215,7 +217,91 @@ function sanitizeCustomMapSpec(spec) {
         }
     }
 
-    return { width: w, height: h, redKeepX: rx, redKeepZ: rz };
+    const hasSecondSlot = Boolean(
+        src.hasSecondSlot ||
+        (src.orangeKeepX !== undefined && src.orangeKeepX !== null && src.orangeKeepX !== "")
+    );
+    let ox = (src.orangeKeepX !== undefined && src.orangeKeepX !== null && src.orangeKeepX !== "") ? Number(src.orangeKeepX) : NaN;
+    let oz = (src.orangeKeepZ !== undefined && src.orangeKeepZ !== null && src.orangeKeepZ !== "") ? Number(src.orangeKeepZ) : NaN;
+
+    const clampX = (v) => Math.max(-maxAbsX, Math.min(maxAbsX, Math.round(v)));
+    const clampZ = (v) => Math.max(-maxAbsZ, Math.min(maxAbsZ, Math.round(v)));
+    const minPairDist = Math.max(24, Math.min(CUSTOM_KEEP_MIN_PAIR_DIST, Math.min(maxAbsX, maxAbsZ) * 0.9 || 24));
+    const isOrangeValid = (cx, cz) => {
+        const bx = rx === 0 ? 0 : -rx;
+        const bz = rz === 0 ? 0 : -rz;
+        return Math.hypot(cx, cz) >= CUSTOM_KEEP_MIN_CENTER_DIST &&
+            Math.hypot(cx - rx, cz - rz) >= minPairDist &&
+            Math.hypot(cx - bx, cz - bz) >= minPairDist;
+    };
+
+    if (!Number.isFinite(ox) || !Number.isFinite(oz)) {
+        if (Math.abs(rz) >= 24 && isOrangeValid(rx, -rz)) {
+            ox = rx;
+            oz = -rz;
+        } else {
+            const stepX = rx <= 0 ? 55 : -55;
+            const stepZ = rz <= 0 ? 55 : -55;
+            const cands = [
+                { x: clampX(rx), z: clampZ(rz === 0 ? Math.min(maxAbsZ, 55) : -rz) },
+                { x: clampX(rx + stepX), z: clampZ(rz) },
+                { x: clampX(-rx), z: clampZ(rz) },
+                { x: clampX(rx), z: clampZ(rz + stepZ) },
+                { x: clampX(rx), z: clampZ(rz - stepZ) },
+                { x: clampX(-maxAbsX), z: clampZ(maxAbsZ) },
+                { x: clampX(maxAbsX), z: clampZ(-maxAbsZ) }
+            ];
+            let picked = null;
+            for (let ci = 0; ci < cands.length; ci++) {
+                if (isOrangeValid(cands[ci].x, cands[ci].z)) { picked = cands[ci]; break; }
+            }
+            if (picked) { ox = picked.x; oz = picked.z; }
+            else { ox = clampX(rx); oz = clampZ(rz === 0 ? maxAbsZ : -rz); }
+        }
+    } else {
+        ox = clampX(ox);
+        oz = clampZ(oz);
+        if (!isOrangeValid(ox, oz)) {
+            const bx = rx === 0 ? 0 : -rx;
+            const bz = rz === 0 ? 0 : -rz;
+            let best = null;
+            let bestScore = Infinity;
+            const steps = 12;
+            const searchR = [minPairDist, minPairDist + 14, minPairDist + 30];
+            for (let ri = 0; ri < searchR.length && !best; ri++) {
+                for (let ai = 0; ai < steps; ai++) {
+                    const ang = (ai / steps) * Math.PI * 2;
+                    const cx = clampX(ox + Math.cos(ang) * searchR[ri]);
+                    const cz = clampZ(oz + Math.sin(ang) * searchR[ri]);
+                    if (isOrangeValid(cx, cz)) {
+                        const d = Math.hypot(cx - ox, cz - oz);
+                        if (d < bestScore) { bestScore = d; best = { x: cx, z: cz }; }
+                    }
+                }
+            }
+            if (best) {
+                ox = best.x;
+                oz = best.z;
+            } else {
+                const cands = [
+                    { x: clampX(-maxAbsX), z: clampZ(maxAbsZ) },
+                    { x: clampX(maxAbsX), z: clampZ(-maxAbsZ) },
+                    { x: clampX(rx), z: clampZ(-rz) },
+                    { x: clampX(-rx), z: clampZ(rz) }
+                ];
+                let fallback = cands[0];
+                let fbScore = -1;
+                for (let ci = 0; ci < cands.length; ci++) {
+                    const s = Math.min(Math.hypot(cands[ci].x - rx, cands[ci].z - rz), Math.hypot(cands[ci].x - bx, cands[ci].z - bz));
+                    if (s > fbScore) { fbScore = s; fallback = cands[ci]; }
+                }
+                ox = fallback.x;
+                oz = fallback.z;
+            }
+        }
+    }
+
+    return { width: w, height: h, redKeepX: rx, redKeepZ: rz, orangeKeepX: ox, orangeKeepZ: oz, hasSecondSlot: hasSecondSlot };
 }
 
 function normalizeMapMode(mode) {
@@ -230,12 +316,16 @@ function normalizeMapMode(mode) {
     return "standard";
 }
 
-function formatMapCode(mode, seed, customSpec) {
+function formatMapCode(mode, seed, customSpec, is2v2) {
     const nm = normalizeMapMode(mode);
     const seedStr = String(seed !== undefined && seed !== null ? seed : DEFAULT_MATCH_SEED);
     if (nm === "custom") {
         const fallbackSpec = (typeof window !== "undefined" && window.__currentCustomMapSpec) ? window.__currentCustomMapSpec : null;
         const s = sanitizeCustomMapSpec(customSpec || fallbackSpec);
+        const includeSecond = (is2v2 !== undefined) ? Boolean(is2v2) : Boolean(s.hasSecondSlot || (typeof window !== "undefined" && window.__mapPreviewIs2v2));
+        if (includeSecond) {
+            return `CUSTOM-${s.width}x${s.height}-${s.redKeepX}_${s.redKeepZ}-${s.orangeKeepX}_${s.orangeKeepZ}-${seedStr}`;
+        }
         return `CUSTOM-${s.width}x${s.height}-${s.redKeepX}_${s.redKeepZ}-${seedStr}`;
     }
     const prefix = nm === "lane" ? "LANE" : "STD";
@@ -252,6 +342,24 @@ function parseMapCode(rawInput, fallbackMode, fallbackCustomSpec) {
     if (!trimmed) {
         return { mode: defMode, seed: generateRandomSeed(), isCustom: false, customSpec: defMode === "custom" ? sanitizeCustomMapSpec(defCustom) : null };
     }
+    // 2v2 full custom format: CUSTOM-<W>x<H>-<rx>_<rz>-<ox>_<oz>-<seed>
+    const full2v2Match = trimmed.match(/^CUSTOM-(\d+)x(\d+)-(-?\d+)_(-?\d+)-(-?\d+)_(-?\d+)-(.+)$/i);
+    if (full2v2Match) {
+        const spec = sanitizeCustomMapSpec({
+            width: parseInt(full2v2Match[1], 10),
+            height: parseInt(full2v2Match[2], 10),
+            redKeepX: parseInt(full2v2Match[3], 10),
+            redKeepZ: parseInt(full2v2Match[4], 10),
+            orangeKeepX: parseInt(full2v2Match[5], 10),
+            orangeKeepZ: parseInt(full2v2Match[6], 10),
+            hasSecondSlot: true
+        });
+        const rem = full2v2Match[7].trim();
+        if (!rem || rem.toLowerCase() === "random") {
+            return { mode: "custom", seed: generateRandomSeed(), isCustom: false, customSpec: spec, is2v2: true };
+        }
+        return { mode: "custom", seed: rem, isCustom: true, customSpec: spec, is2v2: true };
+    }
     // Full custom format: CUSTOM-<W>x<H>-<rx>_<rz>-<seed>
     const fullCustomMatch = trimmed.match(/^CUSTOM-(\d+)x(\d+)-(-?\d+)_(-?\d+)-(.+)$/i);
     if (fullCustomMatch) {
@@ -259,7 +367,8 @@ function parseMapCode(rawInput, fallbackMode, fallbackCustomSpec) {
             width: parseInt(fullCustomMatch[1], 10),
             height: parseInt(fullCustomMatch[2], 10),
             redKeepX: parseInt(fullCustomMatch[3], 10),
-            redKeepZ: parseInt(fullCustomMatch[4], 10)
+            redKeepZ: parseInt(fullCustomMatch[4], 10),
+            hasSecondSlot: false
         });
         const rem = fullCustomMatch[5].trim();
         if (!rem || rem.toLowerCase() === "random") {

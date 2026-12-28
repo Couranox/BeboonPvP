@@ -35,20 +35,11 @@
         return 0;
     }
     function fkey(f) {
-        return f === "blue" ? "blue" : "red";
+        return normalizeFaction(f);
     }
 
     function getKeep(f) {
-        const g = window.__gameStateCache;
-        if (g) {
-            const k = f === "blue" ? g.blueKeep : g.redKeep;
-            if (k && k.state !== "dead" && !k.isPlanned) return k;
-        }
-        for (let i = 0; i < entities.length; i++) {
-            const e = entities[i];
-            if (e.type === "keep" && e.faction === f && e.state !== "dead" && !e.isPlanned) return e;
-        }
-        return null;
+        return getFactionKeep(f);
     }
 
     // =========================================================================
@@ -216,15 +207,14 @@
             return satPreserved;
         }
 
-        const rKeep = getKeep("red");
-        const bKeep = getKeep("blue");
-        if (
-            (rKeep && Math.abs(wx - rKeep.x) <= 5.5 && Math.abs(wz - rKeep.z) <= 5.5) ||
-            (bKeep && Math.abs(wx - bKeep.x) <= 5.5 && Math.abs(wz - bKeep.z) <= 5.5)
-        ) {
-            window.__v2PerfStats.fullRegionGridFallbacks++;
-            needsRegionGridUpdate = true;
-            return satPreserved;
+        const _nearKeepList = getActiveFactions();
+        for (let _nki = 0; _nki < _nearKeepList.length; _nki++) {
+            const _nk = getKeep(_nearKeepList[_nki]);
+            if (_nk && Math.abs(wx - _nk.x) <= 5.5 && Math.abs(wz - _nk.z) <= 5.5) {
+                window.__v2PerfStats.fullRegionGridFallbacks++;
+                needsRegionGridUpdate = true;
+                return satPreserved;
+            }
         }
 
         const oldReg = regionGrid[idx];
@@ -397,7 +387,10 @@
             prioDeficit: 0
         };
     }
-    const ST = { red: mkFactionState(), blue: mkFactionState() };
+    const ST = {};
+    for (let _sfi = 0; _sfi < ALL_FACTIONS.length; _sfi++) {
+        ST[ALL_FACTIONS[_sfi]] = mkFactionState();
+    }
 
     function _hasStockForMat(f, mat) {
         if (!isEconomyFaction(f)) return true;
@@ -548,8 +541,12 @@
     let _completing = false;
     function invalidatePlannedWallsCache(faction) {
         if (_completing) return;
-        if (faction === "red" || faction === "blue") ST[faction].dirty = true;
-        else { ST.red.dirty = true; ST.blue.dirty = true; }
+        if (isValidFaction(faction) && ST[faction]) ST[faction].dirty = true;
+        else {
+            for (let i = 0; i < ALL_FACTIONS.length; i++) {
+                if (ST[ALL_FACTIONS[i]]) ST[ALL_FACTIONS[i]].dirty = true;
+            }
+        }
     }
     window.invalidatePlannedWallsCache = invalidatePlannedWallsCache;
 
@@ -573,8 +570,11 @@
         _batchedWallNeighborPts.length = 0;
         _batchedWallNeighborSeen.clear();
         _pendingBotFlowfieldRefresh = false;
-        if (ST && ST.red) ST.red.dirty = true;
-        if (ST && ST.blue) ST.blue.dirty = true;
+        if (ST) {
+            for (let i = 0; i < ALL_FACTIONS.length; i++) {
+                if (ST[ALL_FACTIONS[i]]) ST[ALL_FACTIONS[i]].dirty = true;
+            }
+        }
     };
 
     const N4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -2485,7 +2485,7 @@
     // PART 6: CONSTRUCTION QUEUE DISPATCHER (WITH RETURNER-DISTANCE GUARD)
     // =========================================================================
     processConstructionQueue = function(activePeasants, keeps, filterFn = null) {
-        const factions = ["red", "blue"];
+        const factions = getActiveFactions();
         for (let fi = 0; fi < factions.length; fi++) {
             const faction = factions[fi];
             let idle = [];
@@ -2847,17 +2847,17 @@
     if (typeof clearUnreachableBlueprints === "function") {
         const _origClearUnreachableBlueprints = clearUnreachableBlueprints;
         clearUnreachableBlueprints = function() {
-            let hadUnreachableRed = false, hadUnreachableBlue = false;
+            const hadUnreachable = {};
             for (let i = 0; i < entities.length; i++) {
                 const e = entities[i];
-                if (e.isUnreachable && e.isPlanned && isFort(e.type)) {
-                    if (e.faction === "blue") hadUnreachableBlue = true;
-                    else hadUnreachableRed = true;
+                if (e.isUnreachable && e.isPlanned && isFort(e.type) && isValidFaction(e.faction)) {
+                    hadUnreachable[e.faction] = true;
                 }
             }
             const ret = _origClearUnreachableBlueprints.apply(this, arguments);
-            if (hadUnreachableRed) invalidatePlannedWallsCache("red");
-            if (hadUnreachableBlue) invalidatePlannedWallsCache("blue");
+            for (const f in hadUnreachable) {
+                invalidatePlannedWallsCache(f);
+            }
             return ret;
         };
         window.clearUnreachableBlueprints = clearUnreachableBlueprints;
@@ -2870,15 +2870,14 @@
                 _pendingBotFlowfieldRefresh &&
                 !needsRegionGridUpdate &&
                 (simTick - _lastBotFlowfieldTick >= 30) &&
-                typeof gameDifficulty !== "undefined" &&
-                gameDifficulty !== "pvp" &&
-                gameDifficulty !== "test" &&
+                typeof hasAnyWaveBots === "function" &&
+                hasAnyWaveBots() &&
                 typeof updateKeepFlowfield === "function"
             ) {
                 let anyFF = false;
                 for (let i = 0; i < entities.length; i++) {
                     const e = entities[i];
-                    if (e.state !== "dead" && e.useFlowfield === "redKeep") {
+                    if (e.state !== "dead" && e.useFlowfield) {
                         anyFF = true;
                         break;
                     }

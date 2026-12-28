@@ -63,8 +63,11 @@ function stepSimulation(deltaTime) {
         if (window.autoTradeTimer >= 1.0) {
             window.autoTradeTimer -= 1.0;
             if (window.handleAutoTrade) {
-                window.handleAutoTrade("red");
-                if (isEconomyFaction("blue")) window.handleAutoTrade("blue");
+                const _atFacs = getAliveFactions();
+                for (let _ati = 0; _ati < _atFacs.length; _ati++) {
+                    const _af = _atFacs[_ati];
+                    if (isEconomyFaction(_af)) window.handleAutoTrade(_af);
+                }
             }
         }
 
@@ -118,14 +121,17 @@ function stepSimulation(deltaTime) {
             redKeep: null, blueKeep: null,
             redHouses: [], blueHouses: [],
             redBarracks: [], blueBarracks: [],
+            keeps: { red: null, orange: null, blue: null, purple: null },
+            houses: { red: [], orange: [], blue: [], purple: [] },
+            barracks: { red: [], orange: [], blue: [], purple: [] },
             stables: [], plannedBuildings: [], trees: [],
             econBuildings: [],
             loadhouses: [],
             healthbarBuildings: [],
-            dropoffs: { red: [], blue: [] },
-            militaryDropoffs: { red: [], blue: [] },
-            allBarracks: { red: [], blue: [] },
-            markedForRepair: { red: [], blue: [] }
+            dropoffs: { red: [], orange: [], blue: [], purple: [] },
+            militaryDropoffs: { red: [], orange: [], blue: [], purple: [] },
+            allBarracks: { red: [], orange: [], blue: [], purple: [] },
+            markedForRepair: { red: [], orange: [], blue: [], purple: [] }
         };
         const gsc = window.__gameStateCache;
         gsc._tick = simTick;
@@ -136,10 +142,16 @@ function stepSimulation(deltaTime) {
         gsc.econBuildings.length = 0;
         gsc.loadhouses.length = 0;
         gsc.healthbarBuildings.length = 0;
-        gsc.dropoffs.red.length = 0; gsc.dropoffs.blue.length = 0;
-        gsc.militaryDropoffs.red.length = 0; gsc.militaryDropoffs.blue.length = 0;
-        gsc.allBarracks.red.length = 0; gsc.allBarracks.blue.length = 0;
-        gsc.markedForRepair.red.length = 0; gsc.markedForRepair.blue.length = 0;
+        for (let fi = 0; fi < ALL_FACTIONS.length; fi++) {
+            const ff = ALL_FACTIONS[fi];
+            gsc.keeps[ff] = null;
+            gsc.houses[ff].length = 0;
+            gsc.barracks[ff].length = 0;
+            gsc.dropoffs[ff].length = 0;
+            gsc.militaryDropoffs[ff].length = 0;
+            gsc.allBarracks[ff].length = 0;
+            gsc.markedForRepair[ff].length = 0;
+        }
 
         if (!window.registerEntityInGameStateCache) {
             window.registerEntityInGameStateCache = function(e) {
@@ -147,6 +159,7 @@ function stepSimulation(deltaTime) {
                 if (!c || !e || e.state === "dead" || e.state === "siege_pilot" || e.baseSpeed > 0) return;
                 const t = e.type;
                 const fac = e.faction;
+                const validFac = isValidFaction(fac);
                 if (t === "tree") {
                     c.trees.push(e);
                     return;
@@ -159,7 +172,7 @@ function stepSimulation(deltaTime) {
                         c.healthbarBuildings.push(e);
                     }
                 }
-                if (t === "barracks" && (fac === "red" || fac === "blue")) {
+                if (t === "barracks" && validFac) {
                     c.allBarracks[fac].push(e);
                 }
                 if (t === "loadhouse") {
@@ -169,23 +182,26 @@ function stepSimulation(deltaTime) {
                     c.plannedBuildings.push(e);
                     return;
                 }
-                if (e.isMarkedForRepair && !e.isDead && (fac === "red" || fac === "blue")) {
+                if (e.isMarkedForRepair && !e.isDead && validFac) {
                     c.markedForRepair[fac].push(e);
                 }
-                if (t === "keep") {
-                    if (fac === "red") { c.redKeep = e; c.dropoffs.red.push(e); }
-                    else if (fac === "blue") { c.blueKeep = e; c.dropoffs.blue.push(e); }
-                } else if (t === "house") {
+                if (t === "keep" && validFac) {
+                    c.keeps[fac] = e;
+                    c.dropoffs[fac].push(e);
+                    if (fac === "red") c.redKeep = e;
+                    else if (fac === "blue") c.blueKeep = e;
+                } else if (t === "house" && validFac) {
+                    c.houses[fac].push(e);
                     if (fac === "red") c.redHouses.push(e);
                     else if (fac === "blue") c.blueHouses.push(e);
-                } else if (t === "barracks") {
-                    if (fac === "red") { c.redBarracks.push(e); c.militaryDropoffs.red.push(e); }
-                    else if (fac === "blue") { c.blueBarracks.push(e); c.militaryDropoffs.blue.push(e); }
-                } else if (t === "loadhouse") {
-                    if (fac === "red" || fac === "blue") {
-                        c.dropoffs[fac].push(e);
-                        c.militaryDropoffs[fac].push(e);
-                    }
+                } else if (t === "barracks" && validFac) {
+                    c.barracks[fac].push(e);
+                    c.militaryDropoffs[fac].push(e);
+                    if (fac === "red") c.redBarracks.push(e);
+                    else if (fac === "blue") c.blueBarracks.push(e);
+                } else if (t === "loadhouse" && validFac) {
+                    c.dropoffs[fac].push(e);
+                    c.militaryDropoffs[fac].push(e);
                 } else if (t === "stables") {
                     c.stables.push(e);
                 }
@@ -232,24 +248,26 @@ function stepSimulation(deltaTime) {
                 }
             }
         });
-        if (gameDifficulty === "test") {
+        if (typeof runAllBotAIs === "function") {
+            runAllBotAIs(deltaTime);
+        } else if (gameDifficulty === "test") {
             runAI(deltaTime);
         } else if (gameDifficulty !== "pvp") {
             runHardModeAI(deltaTime);
         }
         if (simTick % 15 === 0) updateDefenses(deltaTime * 15);
         // --- FOOD CONSUMPTION, STARVATION & HOMELESSNESS ---
-        const econFactions = isEconomyFaction("blue") ? ["red", "blue"] : ["red"];
+        const econFactions = getAliveFactions().filter(f => isEconomyFaction(f));
         econFactions.forEach(fac => {
             const fState = getFactionState(fac);
             const fRes = fState.resources;
-            const keep = window.__gameStateCache ? (fac === "red" ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null;
+            const keep = getFactionKeep(fac);
 
             fState.foodTimer -= deltaTime;
-            if (fac === "red") globalFoodTimer = fState.foodTimer;
+            if (fac === localFaction) globalFoodTimer = fState.foodTimer;
             if (fState.foodTimer <= 0) {
                 fState.foodTimer = 20.0;
-                if (fac === "red") globalFoodTimer = 20.0;
+                if (fac === localFaction) globalFoodTimer = 20.0;
                 const facInfantry = entities.filter(e => e.faction === fac && e.state !== "dead" && (e.type === "peasant" || (e.type === "soldier" && !e.hasHorse)));
                 const facCavalry = entities.filter(e => e.faction === fac && e.state !== "dead" && e.type === "soldier" && e.hasHorse);
                 const facSiege = entities.filter(e => e.faction === fac && e.state !== "dead" && e.type.startsWith("siege_"));
@@ -424,7 +442,7 @@ function stepSimulation(deltaTime) {
                                 if(cellUnits) {
                                     for(let i=0; i<cellUnits.length; i++) {
                                         const other = cellUnits[i];
-                                        if (other.state === "dead" || other === unit || other.faction === unit.faction) continue;
+                                        if (other.state === "dead" || other === unit || !areEnemies(other.faction, unit.faction)) continue;
                                         const dist = Math.hypot(unit.x - other.x, unit.z - other.z);
                                         if (dist < (unit.radius || 0.5) + (other.radius || 0.5) + 0.1) {
                                             broken = true;
@@ -556,7 +574,9 @@ function _ensureInstancedHealthBars() {
             "  float by = isSel > 0.5 ? (5.0 / 32.0) : (2.5 / 32.0);",
             "  vec3 borderCol = vec3(1.0, 0.92, 0.23);",
             "  if (fac > 0.5 && fac < 1.5) borderCol = vec3(0.827, 0.184, 0.184);",
-            "  else if (fac >= 1.5) borderCol = vec3(0.098, 0.463, 0.824);",
+            "  else if (fac >= 1.5 && fac < 2.5) borderCol = vec3(0.098, 0.463, 0.824);",
+            "  else if (fac >= 2.5 && fac < 3.5) borderCol = vec3(0.961, 0.486, 0.0);",
+            "  else if (fac >= 3.5) borderCol = vec3(0.482, 0.122, 0.635);",
             "  if (vUv.x < bx || vUv.x > 1.0 - bx || vUv.y < by || vUv.y > 1.0 - by) {",
             "    gl_FragColor = vec4(borderCol, 1.0);",
             "    return;",
@@ -621,7 +641,7 @@ function _pushInstancedHealthBar(ent, hbSetting, selectedSet, countObj) {
     pArr[i4] = Math.max(0, Math.min(1, currentHp / Math.max(1, maxHp)));
     pArr[i4 + 1] = maxHp;
     pArr[i4 + 2] = isSelected ? 1.0 : 0.0;
-    pArr[i4 + 3] = ent.faction === "red" ? 1.0 : (ent.faction === "blue" ? 2.0 : 0.0);
+    pArr[i4 + 3] = getFactionShaderId(ent.faction);
     countObj.count = idx + 1;
 }
 function renderFrame(frameDt) {
@@ -851,7 +871,7 @@ function renderFrame(frameDt) {
             if (body) {
                 makeMaterialUnique(body);
                 if (unit.isDisguised) {
-                    body.material.color.setHex(unit.faction === localFaction ? 0x800080 : 0xffffff);
+                    body.material.color.setHex(areAllies(unit.faction, localFaction) ? 0x800080 : 0xffffff);
                 } else {
                     body.material.color.setHex(0x222222);
                 }
@@ -871,7 +891,7 @@ function renderFrame(frameDt) {
                         if (cellUnits) {
                             for(let i=0; i<cellUnits.length; i++) {
                                 const other = cellUnits[i];
-                                if (other.state === "dead" || other === unit || other.faction === unit.faction) continue;
+                                if (other.state === "dead" || other === unit || !areEnemies(other.faction, unit.faction)) continue;
                                 const dist = Math.hypot(unit.x - other.x, unit.z - other.z);
                                 if (dist < minEnemyDist) minEnemyDist = dist;
                             }
@@ -884,7 +904,7 @@ function renderFrame(frameDt) {
             let isVisible = true;
             let hasMask = (unit.killCount > 0);
 
-            if (unit.faction !== localFaction) {
+            if (!areAllies(unit.faction, localFaction)) {
                 if (hasMask) {
                     if (minEnemyDist > 16.0) {
                         bodyOpacity = 0.0; maskOpacity = 0.0; isVisible = false;
@@ -1110,7 +1130,7 @@ function dealDamage(attacker, victim, amount) {
     victim.health = Math.max(victim.health - finalDamage, 0);
     if (finalDamage > 0) victim.healCooldown = 10.0;
     if (showDamageIndicators) {
-        spawnFloatingText("-" + finalDamage + " HP", victim.x, victim.y + (victim.height || 1) + 0.5, victim.z, attacker.faction === "red" ? 0xd32f2f : 0x1976d2);
+        spawnFloatingText("-" + finalDamage + " HP", victim.x, victim.y + (victim.height || 1) + 0.5, victim.z, attacker ? getFactionColorHex(attacker.faction) : 0xd32f2f);
     }
     if (victim.type === "wall_column" && victim.blocks) {
         const expectedBlocks = Math.ceil(victim.health / 100);
@@ -1225,17 +1245,17 @@ function triggerDeath(victim, killer) {
         }
 
         // Anti-wall cheese for enemy AI
-        if (gameDifficulty !== "pvp" && killer.faction === "blue" && victim.faction === "red") {
+        if (isBotFaction(killer.faction) && getBotDifficulty(killer.faction) !== "test" && areEnemies(killer.faction, victim.faction)) {
             const isWall = (victim.type === "wall_column" || victim.type === "gatehouse" || victim.type === "wall_ramp" || victim.type === "tower" || victim.material === "stone");
             if (isWall) {
                 killer.ignoreWallsTimer = 10.0;
                 
-                // Immediately target nearest valid player unit
+                // Immediately target nearest valid enemy unit
                 let bestTarget = null;
                 let minDist = Infinity;
                 if (window.__activeUnits) {
                     window.__activeUnits.forEach(e => {
-                        if (e.faction === "red" && e.state !== "dead") {
+                        if (areEnemies(killer.faction, e.faction) && e.state !== "dead") {
                             const d = Math.hypot(e.x - killer.x, e.z - killer.z);
                             if (d < minDist) {
                                 minDist = d;
@@ -1281,7 +1301,11 @@ function triggerDeath(victim, killer) {
         updateWallNeighborsAround([{x: victim.x, z: victim.z}]);
     }
     if (victim.type === "king") {
-        endGame(victim.faction === "red" ? "blue" : "red");
+        if (!window.matchConfig || window.matchConfig.mode === "1v1") {
+            endGame(victim.faction === "red" ? "blue" : "red");
+        } else if (typeof eliminateFaction === "function") {
+            eliminateFaction(victim.faction);
+        }
     }
     if (victim.homeBuilding) {
         victim.homeBuilding.spawnedPeasants = victim.homeBuilding.spawnedPeasants.filter(p => p !== victim);
@@ -1300,6 +1324,81 @@ function triggerDeath(victim, killer) {
     }
         updateUI();
 }
+function eliminateFaction(fac) {
+    if (!isValidFaction(fac) || !window.matchConfig || !window.matchConfig.slots) return;
+    const slot = window.matchConfig.slots[fac];
+    if (!slot || slot.eliminated) return;
+    slot.eliminated = true;
+
+    // Safely defeat all remaining entities of the eliminated faction without splicing entities mid-loop
+    for (let i = 0; i < entities.length; i++) {
+        const e = entities[i];
+        if (!e || e.faction !== fac || e.state === "dead" || e.isDead) continue;
+        e.isDead = true;
+        e.state = "dead";
+        e.targetEntity = null;
+        e.targetPosition = null;
+        e.path = null;
+        e.isMarkedForRepair = false;
+        if (e.repairMarker) {
+            if (typeof scene !== "undefined" && scene) scene.remove(e.repairMarker);
+            e.repairMarker = null;
+        }
+        if (e.mesh) {
+            if (typeof scene !== "undefined" && scene) scene.remove(e.mesh);
+            if (typeof disposeHierarchy === "function") disposeHierarchy(e.mesh);
+        }
+        if (e.healthBar) {
+            if (typeof scene !== "undefined" && scene) scene.remove(e.healthBar);
+            if (e.healthBar.material) {
+                if (e.healthBar.material.map) e.healthBar.material.map.dispose();
+                e.healthBar.material.dispose();
+            }
+            if (e.healthTexture) e.healthTexture.dispose();
+            e.healthBar = null;
+        }
+    }
+    selectedEntities = selectedEntities.filter(e => e && e.faction !== fac);
+    buildingGridDirty = true;
+    needsPathGridUpdate = true;
+    needsRegionGridUpdate = true;
+    window.minimapBgDirty = true;
+    window.__raycastStructuresDirty = true;
+    if (typeof window.invalidatePlannedWallsCache === "function") {
+        window.invalidatePlannedWallsCache(fac);
+    }
+
+    const fName = getFactionName(fac);
+    showStatusLog(`${fName} King has fallen! ${fName} has been eliminated!`, "warning");
+
+    // Check which teams still have at least one active, non-eliminated faction
+    let team1Alive = false;
+    let team2Alive = false;
+    for (let i = 0; i < ALL_FACTIONS.length; i++) {
+        const af = ALL_FACTIONS[i];
+        const s = window.matchConfig.slots[af];
+        if (s && s.controller !== "empty" && !s.eliminated) {
+            if (s.team === 1) team1Alive = true;
+            else if (s.team === 2) team2Alive = true;
+        }
+    }
+
+    if (!team1Alive && !team2Alive) {
+        endGame(getFactionTeam(localFaction));
+    } else if (!team1Alive) {
+        endGame(2);
+    } else if (!team2Alive) {
+        endGame(1);
+    } else if (fac === localFaction) {
+        const banner = document.getElementById("spectate-banner");
+        if (banner) {
+            banner.innerText = `Your ${fName} King fell — Spectating Ally`;
+            banner.style.display = "block";
+        }
+    }
+}
+window.eliminateFaction = eliminateFaction;
+
 // Particles (Pooled InstancedMesh + Cached Floating Text)
 const _MAX_INST_SMOKE = 512;
 const _MAX_INST_BURST = 512;

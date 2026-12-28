@@ -429,7 +429,7 @@ function tryPlaceBuildingAt(pt, mode, factionOverride, prodIdxOverride) {
     if (WORKSHOP_PRODS[mode]) {
         building.activeProductIdx = (typeof prodIdxOverride === "number") ? prodIdxOverride : (fState.workshopPreferences[mode] || 0);
     }
-    const facLabel = ownerFac === "blue" ? "Blue" : "Red";
+    const facLabel = getFactionName(ownerFac);
     // If mine, store resource type
     if (mode === "mine" && targetDeposit) {
         building.mineResourceType = targetDeposit.type;
@@ -967,7 +967,7 @@ function onMouseDown(e) {
                 return;
             }
 
-            if (hitEnt && hitEnt.faction !== localFaction && !isFightMoveQueued) {
+            if (hitEnt && (areEnemies(hitEnt.faction, localFaction) || (hitEnt.type === "tree" && selectedEntities.some(e => e.type === "king"))) && !isFightMoveQueued) {
                 if (hitEnt.type !== "tree" || selectedEntities.some(e => e.type === "king")) {
                     clickedEnemy = hitEnt;
                 }
@@ -1118,10 +1118,11 @@ function _runHoverRaycastUpdate() {
             includeBuildings: true,
             includeTrees: hasKing,
             filterFn: (ent) => (
-                (ent.faction !== localFaction && ent.faction !== "neutral" && (ent.type !== "tree" || hasKing) && ent.type !== "stone" && ent.type !== "gold" && ent.type !== "iron") ||
+                (areEnemies(ent.faction, localFaction) && ent.type !== "stone" && ent.type !== "gold" && ent.type !== "iron") ||
+                (ent.type === "tree" && hasKing) ||
                 (ent.faction === localFaction && ent.isPlanned && hasPeasant) ||
                 (ent.faction === localFaction && !ent.isPlanned && canStructureBeRepaired(ent, localFaction) && hasPeasant) ||
-                (helpMode && ent.faction === localFaction)
+                (helpMode && areAllies(ent.faction, localFaction))
             )
         });
         const intersects = _hoverRaycaster.intersectObjects(checkMeshes, true).filter(h => !h.object.isCosmetic);
@@ -1133,7 +1134,7 @@ function _runHoverRaycastUpdate() {
             let hoveredEnt = (root.userData && root.userData.entity) || entities.find(ent => ent.mesh === root);
             if (hoveredEnt) hoveredEnt = getParentTowerIfTile(hoveredEnt);
             if (hoveredEnt) {
-                if (helpMode && hoveredEnt.faction === localFaction) {
+                if (helpMode && areAllies(hoveredEnt.faction, localFaction)) {
                     if (helpHoverIndicator) {
                         helpHoverIndicator.position.copy(hoveredEnt.mesh.position);
                         helpHoverIndicator.position.y += (hoveredEnt.height || 1.0) + 1.0;
@@ -1144,7 +1145,7 @@ function _runHoverRaycastUpdate() {
                     hoveringHelp = true;
                 } else if (hoveredEnt.faction === localFaction && ((hoveredEnt.isPlanned && hasPeasant) || (!hoveredEnt.isPlanned && canStructureBeRepaired(hoveredEnt, localFaction) && hasPeasant))) {
                     hoveringBlueprint = true;
-                } else if (hoveredEnt.faction !== localFaction && (hoveredEnt.type !== "tree" || hasKing)) {
+                } else if (areEnemies(hoveredEnt.faction, localFaction) || (hoveredEnt.type === "tree" && hasKing)) {
                     enemyTargetIndicator.position.copy(hoveredEnt.mesh.position);
                     enemyTargetIndicator.position.y += (hoveredEnt.height || 1.0) + 1.0;
                     enemyTargetIndicator.quaternion.copy(camera.quaternion);
@@ -1465,7 +1466,7 @@ function onMouseUp(e) {
                         } else {
                             cmd.state = "constructing_fetching";
                             cmd.intendedFetchAmount = 20;
-                            const keep = (window.__gameStateCache ? (unit.faction === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
+                            const keep = getFactionKeep(unit.faction);
                             if (keep) {
                                 cmd.targetPosition = new THREE.Vector3(keep.x, getTerrainHeight(keep.x, keep.z), keep.z);
                             } else {
@@ -1482,7 +1483,7 @@ function onMouseUp(e) {
                         }
                         cmd.targetPosition = new THREE.Vector3(rightDragTargetEntity.x, getTerrainHeight(rightDragTargetEntity.x, rightDragTargetEntity.z), rightDragTargetEntity.z);
                         cmd.targetEntity = null;
-                    } else if (rightDragTargetEntity.faction !== localFaction) {
+                    } else if (areEnemies(rightDragTargetEntity.faction, localFaction) || (rightDragTargetEntity.type === "tree" && unit.type === "king")) {
                         if (unit.weapon === "Catapult" || unit.weapon === "Trebuchet" || unit.weapon === "Mangonel") {
                             cmd.state = "attack_ground";
                             cmd.targetPosition = getPredictedTargetPosition(rightDragTargetEntity);
@@ -1644,7 +1645,7 @@ function onMouseUp(e) {
                         } else {
                             cmd.state = "constructing_fetching";
                             cmd.intendedFetchAmount = 20;
-                            const keep = (window.__gameStateCache ? (unit.faction === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
+                            const keep = getFactionKeep(unit.faction);
                             if (keep) {
                                 cmd.targetPosition = new THREE.Vector3(keep.x, getTerrainHeight(keep.x, keep.z), keep.z);
                             } else {
@@ -1660,7 +1661,7 @@ function onMouseUp(e) {
                         }
                         cmd.targetPosition = new THREE.Vector3(rightDragTargetEntity.x, getTerrainHeight(rightDragTargetEntity.x, rightDragTargetEntity.z), rightDragTargetEntity.z);
                         cmd.targetEntity = null;
-                    } else if (rightDragTargetEntity.faction !== localFaction) {
+                    } else if (areEnemies(rightDragTargetEntity.faction, localFaction) || (rightDragTargetEntity.type === "tree" && unit.type === "king")) {
                         if (unit.weapon === "Catapult" || unit.weapon === "Trebuchet" || unit.weapon === "Mangonel") {
                             cmd.state = "attack_ground";
                             cmd.targetPosition = getPredictedTargetPosition(rightDragTargetEntity);
@@ -1705,7 +1706,7 @@ function onMouseUp(e) {
                     showStatusLog("Repair order issued!");
                     if (typeof playSfx === "function") playSfx("order_move");
                 } else {
-                    const isEnemyAttack = !!(rightDragTargetEntity && rightDragTargetEntity.faction !== localFaction);
+                    const isEnemyAttack = !!(rightDragTargetEntity && areEnemies(rightDragTargetEntity.faction, localFaction));
                     showStatusLog(rightDragTargetEntity ? "Attack order issued!" : "Movement command issued.");
                     if (typeof playSfx === "function") playSfx(isEnemyAttack ? "order_attack" : "order_move");
                 }

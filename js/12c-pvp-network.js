@@ -1,10 +1,10 @@
 // ==========================================
 // PVP NETWORKING (ROOM CODE + DIRECT WEBRTC + LOCKSTEP)
 // ==========================================
-// Provides:
+// Supports both 1v1 and 2v2 (2-4 humans via Host-Star relay + deterministic bots)
 // 1. 6-character Room Code Hosting & Joining over PeerJS WebRTC DataChannel
-//    (plus automatic same-device BroadcastChannel so 2-tab testing works instantly even offline)
-// 2. Manual Direct WebRTC Invite/Reply Code fallback (zero signaling server)
+//    (plus automatic same-device BroadcastChannel so multi-tab testing works offline)
+// 2. Manual Direct WebRTC Invite/Reply Code fallback (2-player zero signaling server)
 // 3. Deterministic 20 Hz Turn Lockstep (3 sim ticks = 50ms per turn, 2-turn input pipeline)
 
 const PVP_ICE_SERVERS = (function() {
@@ -34,10 +34,16 @@ const PVP_PRESETS = {
         label: "War Chest (10,000 Res + 500 Bread, 10 Gear)",
         resources: { gold: 10000, food: 10000, wood: 10000, stone: 10000, iron: 10000, premium_food: 500, brew: 0, furniture: 0, gem: 0, fine_wares: 0 },
         startingGearCount: 10
+    },
+    test: {
+        label: "Sandbox (10,000 Res, 5 Gear)",
+        resources: { gold: 10000, food: 10000, wood: 10000, stone: 10000, iron: 10000, premium_food: 0, brew: 0, furniture: 0, gem: 0, fine_wares: 0 },
+        startingGearCount: 5
     }
 };
 
-const PVP_BUILD_ID = "ksvp-perf-2026-12-v4";
+const PVP_BUILD_ID = "ksvp-2v2-2026-12-v5";
+const PVP_GUEST_KEYS = ["p2", "p3", "p4"];
 
 function computeTerrainChecksum() {
     if (typeof TERRAIN_HEIGHT_MAP === "undefined" || !TERRAIN_HEIGHT_MAP) return 0;
@@ -50,7 +56,7 @@ function computeTerrainChecksum() {
 }
 
 // ==========================================
-// LOCKSTEP SYNCHRONIZATION ENGINE
+// LOCKSTEP SYNCHRONIZATION ENGINE (N-PLAYER)
 // ==========================================
 const PvpLockstep = (function() {
     const TURN_TICKS = 3;          // 3 ticks @ 60 Hz = 50ms per network turn
@@ -61,12 +67,15 @@ const PvpLockstep = (function() {
     let inputDelayTurns = BASE_INPUT_DELAY_TURNS;   // Adaptive 2..6 turns (100ms..300ms pipeline)
 
     let active = false;
+    let activeHumanFactions = ["red", "blue"];
+    let hostFaction = "red";
     let localOutbox = [];
-    let turnBuffer = Object.create(null); // turn -> { red: [...] | null, blue: [...] | null }
-    let sentTurns = Object.create(null);  // turn -> outgoing turn packet
+    let turnBuffer = Object.create(null);  // turn -> { [fac]: cmds[] | null }
+    let sentTurns = Object.create(null);   // turn -> local outgoing turn packet
+    let knownTurns = Object.create(null);  // turn -> { [fac]: full turn packet } (for Host relay resends)
     let lastSentTurn = -1;
     let localHashes = Object.create(null);
-    let remoteHashes = Object.create(null);
+    let remoteHashes = Object.create(null); // hashTurn -> { [fac]: hash }
     let verifiedHashTurns = Object.create(null);
     let lastCompletedTurn = -1;
     let lastCompletedHash = 0;
@@ -77,21 +86,41 @@ const PvpLockstep = (function() {
     let scheduledDelayCfg = null;
     let lastDelayChangeTurn = -100;
 
+    function canonicalizeFactions(list) {
+        const base = (typeof ALL_FACTIONS !== "undefined") ? ALL_FACTIONS : ["red", "orange", "blue", "purple"];
+        if (!Array.isArray(list) || list.length === 0) return ["red", "blue"];
+        const set = new Set(list);
+        const out = base.filter(f => set.has(f));
+        return out.length > 0 ? out : ["red", "blue"];
+    }
+
     function ensureTurnSlot(turn) {
         if (!turnBuffer[turn]) {
-            turnBuffer[turn] = { red: null, blue: null };
+            const slot = {};
+            for (let i = 0; i < activeHumanFactions.length; i++) {
+                slot[activeHumanFactions[i]] = null;
+            }
+            turnBuffer[turn] = slot;
         }
         return turnBuffer[turn];
     }
 
-    function startSession() {
+    function archiveTurnPacket(turn, fac, pkt) {
+        if (!knownTurns[turn]) knownTurns[turn] = {};
+        knownTurns[turn][fac] = pkt;
+    }
+
+    function startSession(humanFactions, hostFac) {
         active = true;
+        activeHumanFactions = canonicalizeFactions(humanFactions);
+        hostFaction = (hostFac && activeHumanFactions.includes(hostFac)) ? hostFac : activeHumanFactions[0];
         inputDelayTurns = BASE_INPUT_DELAY_TURNS;
         scheduledDelayCfg = null;
         lastDelayChangeTurn = -100;
         localOutbox = [];
         turnBuffer = Object.create(null);
         sentTurns = Object.create(null);
+        knownTurns = Object.create(null);
         lastSentTurn = -1;
         localHashes = Object.create(null);
         remoteHashes = Object.create(null);
@@ -103,20 +132,27 @@ const PvpLockstep = (function() {
         lastPeerReqReplyMs = 0;
         desyncDetected = false;
 
-        // Pre-seed pipeline turns 0 .. BASE_INPUT_DELAY_TURNS - 1 with empty turns on both peers
+        // Pre-seed pipeline turns 0 .. BASE_INPUT_DELAY_TURNS - 1 with empty turns on all peers
         for (let t = 0; t < BASE_INPUT_DELAY_TURNS; t++) {
-            turnBuffer[t] = { red: [], blue: [] };
+            const slot = {};
+            for (let i = 0; i < activeHumanFactions.length; i++) {
+                slot[activeHumanFactions[i]] = [];
+            }
+            turnBuffer[t] = slot;
         }
         updateHudBadge();
     }
 
     function stopSession() {
         active = false;
+        activeHumanFactions = ["red", "blue"];
+        hostFaction = "red";
         inputDelayTurns = BASE_INPUT_DELAY_TURNS;
         scheduledDelayCfg = null;
         localOutbox = [];
         turnBuffer = Object.create(null);
         sentTurns = Object.create(null);
+        knownTurns = Object.create(null);
         lastSentTurn = -1;
         localHashes = Object.create(null);
         remoteHashes = Object.create(null);
@@ -136,6 +172,10 @@ const PvpLockstep = (function() {
         return inputDelayTurns;
     }
 
+    function getActiveHumanFactions() {
+        return activeHumanFactions.slice();
+    }
+
     function queueLocalCommand(cmd) {
         if (!active) return;
         localOutbox.push(cmd);
@@ -144,7 +184,14 @@ const PvpLockstep = (function() {
     function receiveRemoteTurn(packet) {
         if (!active || !packet || typeof packet.turn !== "number") return;
         const curTurn = Math.floor(simTick / TURN_TICKS);
-        const remoteFac = localFaction === "red" ? "blue" : "red";
+        let senderFac = null;
+        if (packet.faction && activeHumanFactions.includes(packet.faction)) {
+            senderFac = packet.faction;
+        } else {
+            senderFac = activeHumanFactions.find(f => f !== localFaction) || null;
+        }
+        if (!senderFac || senderFac === localFaction) return;
+
         if (packet.delayCfg && typeof packet.delayCfg.applyTurn === "number" && typeof packet.delayCfg.delayTurns === "number") {
             const applyT = packet.delayCfg.applyTurn | 0;
             if (applyT > curTurn) {
@@ -156,9 +203,12 @@ const PvpLockstep = (function() {
         }
         if (packet.turn >= curTurn) {
             const slot = ensureTurnSlot(packet.turn);
-            if (!slot[remoteFac]) {
-                slot[remoteFac] = Array.isArray(packet.cmds) ? packet.cmds : [];
+            if (!Array.isArray(slot[senderFac])) {
+                slot[senderFac] = Array.isArray(packet.cmds) ? packet.cmds : [];
             }
+            const normalizedPkt = packet.faction ? packet : Object.assign({}, packet, { faction: senderFac });
+            archiveTurnPacket(packet.turn, senderFac, normalizedPkt);
+            if (packet.turn > lastSentTurn) lastSentTurn = packet.turn;
         }
         if (
             typeof packet.hashTurn === "number" &&
@@ -167,50 +217,75 @@ const PvpLockstep = (function() {
             !verifiedHashTurns[packet.hashTurn] &&
             typeof packet.hash === "number"
         ) {
-            remoteHashes[packet.hashTurn] = packet.hash >>> 0;
+            if (!remoteHashes[packet.hashTurn]) remoteHashes[packet.hashTurn] = {};
+            remoteHashes[packet.hashTurn][senderFac] = packet.hash >>> 0;
             verifyTurnHash(packet.hashTurn);
         }
     }
 
-    function handleTurnRequest(reqTurn) {
+    function handleTurnRequest(reqTurn, missingFacs, replyFn) {
         if (!active || typeof reqTurn !== "number" || !window.PvpNetwork || !window.PvpNetwork.isConnected()) return;
         const startT = reqTurn | 0;
         if (startT < 0) return;
+        const sendOut = (typeof replyFn === "function") ? replyFn : (pkt) => window.PvpNetwork.sendPacket(pkt);
+        const wantSet = Array.isArray(missingFacs) && missingFacs.length > 0 ? new Set(missingFacs) : null;
         let resent = 0;
         const maxT = Math.min(lastSentTurn, startT + 7);
         for (let t = startT; t <= maxT; t++) {
-            const pkt = sentTurns[t];
-            if (pkt) {
-                window.PvpNetwork.sendPacket(pkt);
+            const cache = knownTurns[t];
+            if (cache) {
+                for (const fac in cache) {
+                    if (wantSet && !wantSet.has(fac)) continue;
+                    sendOut(cache[fac]);
+                    resent++;
+                }
+            } else if (sentTurns[t] && (!wantSet || wantSet.has(localFaction))) {
+                sendOut(sentTurns[t]);
                 resent++;
             }
         }
-        // If peer awaits a future turn we cannot produce yet because we are waiting on them at curTurn, request curTurn immediately
+        // Deadlock prevention: if peer awaits a future turn we can't produce yet because we're waiting at curTurn, request curTurn immediately
         const curTurn = Math.floor(simTick / TURN_TICKS);
         const curSlot = turnBuffer[curTurn];
-        const remoteFac = localFaction === "red" ? "blue" : "red";
-        if (resent === 0 && startT > lastSentTurn && (!curSlot || !Array.isArray(curSlot[remoteFac]))) {
+        const missingLocal = [];
+        for (let i = 0; i < activeHumanFactions.length; i++) {
+            const f = activeHumanFactions[i];
+            if (f !== localFaction && (!curSlot || !Array.isArray(curSlot[f]))) missingLocal.push(f);
+        }
+        if (resent === 0 && startT > lastSentTurn && missingLocal.length > 0) {
             const now = performance.now();
             if (now - lastPeerReqReplyMs >= 250) {
                 lastPeerReqReplyMs = now;
-                window.PvpNetwork.sendPacket({ kind: "turn_req", turn: curTurn });
+                window.PvpNetwork.sendPacket({ kind: "turn_req", turn: curTurn, missing: missingLocal });
             }
         }
     }
 
     function verifyTurnHash(turn) {
         if (desyncDetected) return;
-        if (localHashes[turn] === undefined || remoteHashes[turn] === undefined) return;
+        if (localHashes[turn] === undefined || !remoteHashes[turn]) return;
         const lh = localHashes[turn] >>> 0;
-        const rh = remoteHashes[turn] >>> 0;
-        if (lh !== rh) {
-            desyncDetected = true;
-            console.error("[PvP Lockstep] Desync detected at turn " + turn + ": local=" + lh + ", remote=" + rh);
-            if (typeof showStatusLog === "function") {
-                showStatusLog("Warning: PvP state desync detected at turn " + turn + "!");
+        const rMap = remoteHashes[turn];
+        let matchedAll = true;
+        for (let i = 0; i < activeHumanFactions.length; i++) {
+            const f = activeHumanFactions[i];
+            if (f === localFaction) continue;
+            if (rMap[f] === undefined) {
+                matchedAll = false;
+                continue;
             }
-            updateHudBadge();
-        } else {
+            const rh = rMap[f] >>> 0;
+            if (lh !== rh) {
+                desyncDetected = true;
+                console.error("[PvP Lockstep] Desync detected at turn " + turn + " vs " + f + ": local=" + lh + ", remote=" + rh);
+                if (typeof showStatusLog === "function") {
+                    showStatusLog("Warning: PvP state desync detected at turn " + turn + "!");
+                }
+                updateHudBadge();
+                return;
+            }
+        }
+        if (matchedAll) {
             verifiedHashTurns[turn] = true;
             delete localHashes[turn];
             delete remoteHashes[turn];
@@ -232,16 +307,23 @@ const PvpLockstep = (function() {
             const stCode = st.length > 0 ? (st.charCodeAt(0) * 17 + st.charCodeAt(st.length - 1)) : 0;
             h = Math.imul(h ^ (e.id + qx * 31 + qy * 53 + qz * 97 + qhp * 131 + stCode * 193), 2654435761) >>> 0;
         }
-        const rRed = getFactionResources("red");
-        const rBlue = getFactionResources("blue");
-        h = Math.imul(h ^ (
-            aliveCount +
-            ((rRed.gold | 0) * 17) + ((rBlue.gold | 0) * 29) +
-            ((rRed.food | 0) * 43) + ((rBlue.food | 0) * 59) +
-            ((rRed.wood | 0) * 71) + ((rBlue.wood | 0) * 83) +
-            ((rRed.stone | 0) * 101) + ((rBlue.stone | 0) * 107) +
-            ((rRed.iron | 0) * 113) + ((rBlue.iron | 0) * 127)
-        ), 2654435761) >>> 0;
+        let resMix = aliveCount | 0;
+        const facList = (typeof ALL_FACTIONS !== "undefined") ? ALL_FACTIONS : ["red", "orange", "blue", "purple"];
+        const primes = [17, 29, 43, 59, 71, 83, 101, 107, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179];
+        for (let fi = 0; fi < facList.length; fi++) {
+            const f = facList[fi];
+            if (typeof isFactionActive === "function" && !isFactionActive(f)) continue;
+            const r = getFactionResources(f);
+            const pBase = fi * 5;
+            resMix = (resMix +
+                Math.imul(r.gold | 0, primes[pBase]) +
+                Math.imul(r.food | 0, primes[pBase + 1]) +
+                Math.imul(r.wood | 0, primes[pBase + 2]) +
+                Math.imul(r.stone | 0, primes[pBase + 3]) +
+                Math.imul(r.iron | 0, primes[pBase + 4])
+            ) | 0;
+        }
+        h = Math.imul(h ^ resMix, 2654435761) >>> 0;
         return h >>> 0;
     }
 
@@ -251,7 +333,15 @@ const PvpLockstep = (function() {
         const turn = Math.floor(currentSimTick / TURN_TICKS);
         const slot = ensureTurnSlot(turn);
 
-        const ready = Array.isArray(slot.red) && Array.isArray(slot.blue);
+        let ready = true;
+        const missing = [];
+        for (let i = 0; i < activeHumanFactions.length; i++) {
+            const f = activeHumanFactions[i];
+            if (!Array.isArray(slot[f])) {
+                ready = false;
+                if (f !== localFaction) missing.push(f);
+            }
+        }
         if (!ready) {
             const now = performance.now();
             if (waitingSinceMs === 0) {
@@ -262,11 +352,10 @@ const PvpLockstep = (function() {
             if (waitedMs > 200) {
                 updateHudBadge(true);
             }
-            const remoteFac = localFaction === "red" ? "blue" : "red";
-            if (!Array.isArray(slot[remoteFac]) && waitedMs >= TURN_REQ_INITIAL_MS && (lastTurnReqMs === 0 || (now - lastTurnReqMs) >= TURN_REQ_REPEAT_MS)) {
+            if (missing.length > 0 && waitedMs >= TURN_REQ_INITIAL_MS && (lastTurnReqMs === 0 || (now - lastTurnReqMs) >= TURN_REQ_REPEAT_MS)) {
                 if (window.PvpNetwork && window.PvpNetwork.isConnected()) {
                     lastTurnReqMs = now;
-                    window.PvpNetwork.sendPacket({ kind: "turn_req", turn: turn });
+                    window.PvpNetwork.sendPacket({ kind: "turn_req", turn: turn, missing: missing });
                 }
             }
             return false;
@@ -282,12 +371,13 @@ const PvpLockstep = (function() {
     function getMaxCatchupTicks() {
         if (!active) return MAX_SIM_TICKS_PER_FRAME;
         const curTurn = Math.floor(simTick / TURN_TICKS);
-        const remoteFac = localFaction === "red" ? "blue" : "red";
-        // If remote peer already sent turns well ahead of us, step slightly faster to catch up smoothly
-        if (turnBuffer[curTurn + inputDelayTurns + 1] && Array.isArray(turnBuffer[curTurn + inputDelayTurns + 1][remoteFac])) {
-            return 9;
+        const futureSlot = turnBuffer[curTurn + inputDelayTurns + 1];
+        if (!futureSlot) return MAX_SIM_TICKS_PER_FRAME;
+        for (let i = 0; i < activeHumanFactions.length; i++) {
+            const f = activeHumanFactions[i];
+            if (f !== localFaction && !Array.isArray(futureSlot[f])) return MAX_SIM_TICKS_PER_FRAME;
         }
-        return MAX_SIM_TICKS_PER_FRAME;
+        return 9;
     }
 
     function _computeDesiredDelayForRtt(rttMs, curDelay) {
@@ -314,10 +404,14 @@ const PvpLockstep = (function() {
                 if (newDelay > oldDelay) {
                     for (let fillT = turn + oldDelay; fillT < turn + newDelay; fillT++) {
                         const fSlot = ensureTurnSlot(fillT);
-                        if (!fSlot.red) fSlot.red = [];
-                        if (!fSlot.blue) fSlot.blue = [];
+                        for (let i = 0; i < activeHumanFactions.length; i++) {
+                            const f = activeHumanFactions[i];
+                            if (!fSlot[f]) fSlot[f] = [];
+                        }
                         if (!sentTurns[fillT]) {
-                            sentTurns[fillT] = { kind: "turn", turn: fillT, cmds: [], hashTurn: -1, hash: 0, delayCfg: null };
+                            const fillPkt = { kind: "turn", faction: localFaction, turn: fillT, cmds: [], hashTurn: -1, hash: 0, delayCfg: null };
+                            sentTurns[fillT] = fillPkt;
+                            archiveTurnPacket(fillT, localFaction, fillPkt);
                             if (fillT > lastSentTurn) lastSentTurn = fillT;
                         }
                     }
@@ -338,7 +432,7 @@ const PvpLockstep = (function() {
             targetSlot[localFaction] = outgoingCmds;
 
             let delayCfgOut = null;
-            if (localFaction === "red" && !scheduledDelayCfg && (turn - lastDelayChangeTurn >= 40) && window.PvpNetwork) {
+            if (localFaction === hostFaction && !scheduledDelayCfg && (turn - lastDelayChangeTurn >= 40) && window.PvpNetwork) {
                 const desiredDelay = _computeDesiredDelayForRtt(window.PvpNetwork.getPingMs(), inputDelayTurns);
                 if (desiredDelay !== inputDelayTurns) {
                     const nextDelay = (desiredDelay < inputDelayTurns) ? (inputDelayTurns - 1) : desiredDelay;
@@ -350,6 +444,7 @@ const PvpLockstep = (function() {
 
             const turnPacket = {
                 kind: "turn",
+                faction: localFaction,
                 turn: targetTurn,
                 cmds: outgoingCmds,
                 hashTurn: sentHashTurn,
@@ -357,6 +452,7 @@ const PvpLockstep = (function() {
                 delayCfg: delayCfgOut
             };
             sentTurns[targetTurn] = turnPacket;
+            archiveTurnPacket(targetTurn, localFaction, turnPacket);
             if (targetTurn > lastSentTurn) lastSentTurn = targetTurn;
 
             if (window.PvpNetwork) {
@@ -365,23 +461,17 @@ const PvpLockstep = (function() {
         }
 
         const slot = ensureTurnSlot(turn);
-        // Always execute RED commands first, then BLUE commands on both peers
-        const redCmds = slot.red || [];
-        const blueCmds = slot.blue || [];
-        for (let i = 0; i < redCmds.length; i++) {
-            const c = Object.assign({}, redCmds[i], { faction: "red" });
-            try {
-                window.PvpCommands.execute(c);
-            } catch (err) {
-                console.error("[PvP Lockstep] Red command error at turn " + turn + ":", err);
-            }
-        }
-        for (let i = 0; i < blueCmds.length; i++) {
-            const c = Object.assign({}, blueCmds[i], { faction: "blue" });
-            try {
-                window.PvpCommands.execute(c);
-            } catch (err) {
-                console.error("[PvP Lockstep] Blue command error at turn " + turn + ":", err);
+        // Execute commands in deterministic canonical faction order on every peer
+        for (let fi = 0; fi < activeHumanFactions.length; fi++) {
+            const f = activeHumanFactions[fi];
+            const cmds = slot[f] || [];
+            for (let i = 0; i < cmds.length; i++) {
+                const c = Object.assign({}, cmds[i], { faction: f });
+                try {
+                    window.PvpCommands.execute(c);
+                } catch (err) {
+                    console.error("[PvP Lockstep] " + f + " command error at turn " + turn + ":", err);
+                }
             }
         }
 
@@ -392,6 +482,7 @@ const PvpLockstep = (function() {
         if (turn >= SENT_TURN_HISTORY) {
             const oldT = turn - SENT_TURN_HISTORY;
             delete sentTurns[oldT];
+            delete knownTurns[oldT];
             delete localHashes[oldT];
             delete remoteHashes[oldT];
             delete verifiedHashTurns[oldT];
@@ -421,13 +512,13 @@ const PvpLockstep = (function() {
             isWaiting = (waitingSinceMs !== 0 && (performance.now() - waitingSinceMs) > 200);
         }
         badge.style.display = "inline-flex";
-        const roleLabel = localFaction === "blue" ? "BLUE" : "RED";
-        const roleColor = localFaction === "blue" ? "#64b5f6" : "#ef5350";
+        const roleLabel = (typeof getFactionName === "function") ? getFactionName(localFaction).toUpperCase() : String(localFaction || "RED").toUpperCase();
+        const roleColor = (typeof getFactionCssHex === "function") ? getFactionCssHex(localFaction) : (localFaction === "blue" ? "#64b5f6" : "#ef5350");
         const netConnected = window.PvpNetwork ? window.PvpNetwork.isConnected() : false;
         const rtt = window.PvpNetwork ? window.PvpNetwork.getPingMs() : null;
 
         if (!netConnected) {
-            badge.innerHTML = `<span style="color:${roleColor};font-weight:700;">${roleLabel}</span>&nbsp;•&nbsp;<span style="color:#ff8a80;">Opponent Disconnected</span>`;
+            badge.innerHTML = `<span style="color:${roleColor};font-weight:700;">${roleLabel}</span>&nbsp;•&nbsp;<span style="color:#ff8a80;">Peer Disconnected</span>`;
         } else if (desyncDetected) {
             badge.innerHTML = `<span style="color:${roleColor};font-weight:700;">${roleLabel}</span>&nbsp;•&nbsp;<span style="color:#ff5252;">DESYNC</span>`;
         } else if (isWaiting) {
@@ -438,8 +529,7 @@ const PvpLockstep = (function() {
         }
     }
 
-    // Background tab keepalive so alt-tabbing doesn't freeze opponent's simulation.
-    // Inline Blob Web Worker avoids Chrome's 1 Hz background-tab setInterval throttling, with safe fallback.
+    // Background tab keepalive so alt-tabbing doesn't freeze peers' simulation.
     let lastHiddenStepMs = 0;
     let hiddenSimAccumulator = 0;
     function _runHiddenLockstepPump() {
@@ -486,6 +576,7 @@ const PvpLockstep = (function() {
     return {
         startSession: startSession,
         getInputDelayTurns: getInputDelayTurns,
+        getActiveHumanFactions: getActiveHumanFactions,
         stopSession: stopSession,
         isActive: isActive,
         queueLocalCommand: queueLocalCommand,
@@ -502,7 +593,7 @@ const PvpLockstep = (function() {
 window.PvpLockstep = PvpLockstep;
 
 // ==========================================
-// PEER-TO-PEER CONNECTION & LOBBY CONTROLLER
+// HOST-STAR P2P CONNECTION & LOBBY CONTROLLER
 // ==========================================
 const PvpNetwork = (function() {
     const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -510,16 +601,20 @@ const PvpNetwork = (function() {
 
     let role = null;           // "host" | "guest" | null
     let roomCode = "";
-    let transportType = null;  // "peerjs" | "broadcast" | "manual-webrtc" | null
-    let connected = false;
-    let pingMs = null;
+    let transportType = null;  // Guest transport: "peerjs" | "broadcast" | "manual-webrtc" | null
+    let connected = false;     // Guest connected flag
+    let pingMs = null;         // Guest RTT to Host
+    let myGuestKey = "p2";     // Guest's assigned key from Host ("p2" | "p3" | "p4")
     let pingInterval = null;
+
+    // Host multi-guest map: guestKey -> { key, transport, conn, dc, bcSenderId, pingMs, incomingChunks }
+    let guestLinks = Object.create(null);
 
     // PeerJS state
     let peerInstance = null;
-    let peerConn = null;
+    let peerConn = null;       // Guest-side connection to Host
 
-    // BroadcastChannel (instant same-PC 2-tab fallback using the same 6-char code)
+    // BroadcastChannel (same-PC multi-tab fallback using the same 6-char code)
     let bcChannel = null;
     const bcPeerId = (function() {
         if (typeof crypto !== "undefined" && crypto.getRandomValues) {
@@ -530,18 +625,19 @@ const PvpNetwork = (function() {
         return "tab-" + String(performance.now()).replace(".", "");
     })();
 
-    // Manual Direct WebRTC state (zero-server copy/paste fallback)
+    // Manual Direct WebRTC state (2-player zero-server copy/paste fallback)
     let manualPc = null;
     let manualDc = null;
 
-    // Transport-level JSON chunking (<= 6 KB slices so even quote-escaped PeerJS JSON stays well under 16 KiB WebRTC SCTP limits)
+    // Transport-level JSON chunking (<= 6 KB slices)
     const CHUNK_MAX_CHARS = 6000;
     const MAX_CHUNK_PARTS = 256;
     const CHUNK_TTL_MS = 30000;
     let nextChunkId = 1;
-    let incomingChunks = Object.create(null);
+    let guestIncomingChunks = Object.create(null);
 
     let currentPresetKey = "standard";
+    let _pvpCustomPlacementSlot = "red";
 
     function generateRoomCode() {
         let out = "";
@@ -557,6 +653,27 @@ const PvpNetwork = (function() {
 
     function normalizeCode(raw) {
         return String(raw || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+    }
+
+    function getConnectedGuestKeys() {
+        return Object.keys(guestLinks);
+    }
+
+    function isAnyConnected() {
+        if (role === "host") return Object.keys(guestLinks).length > 0;
+        return connected;
+    }
+
+    function getEffectivePingMs() {
+        if (role === "host") {
+            let maxRtt = null;
+            for (const k in guestLinks) {
+                const p = guestLinks[k].pingMs;
+                if (typeof p === "number" && (maxRtt === null || p > maxRtt)) maxRtt = p;
+            }
+            return maxRtt;
+        }
+        return pingMs;
     }
 
     function setLobbyStatus(text, tone) {
@@ -578,15 +695,54 @@ const PvpNetwork = (function() {
         }
     }
 
+    function updateLobbyPingPill() {
+        const pingSpan = document.getElementById("pvp-lobby-ping");
+        if (!pingSpan) return;
+        const p = getEffectivePingMs();
+        if (p !== null) {
+            pingSpan.innerText = (role === "host" && getConnectedGuestKeys().length > 1 ? "Max Ping: " : "Ping: ") + p + " ms";
+        } else {
+            pingSpan.innerText = "P2P Ready";
+        }
+    }
+
+    function _formatGuestLabel(gk) {
+        if (gk === "p2") return "Player 2";
+        if (gk === "p3") return "Player 3";
+        if (gk === "p4") return "Player 4";
+        return String(gk || "Guest").toUpperCase();
+    }
+
+    function _getMatchFormat() {
+        const el = document.getElementById("pvp-match-format-select");
+        return (el && el.value === "2v2") ? "2v2" : "1v1";
+    }
+
+    function _ensurePingTimer() {
+        if (pingInterval) return;
+        pingInterval = setInterval(function() {
+            if (isAnyConnected()) {
+                sendPacket({ kind: "ping", ts: performance.now() });
+            }
+        }, 1500);
+    }
+
     function cleanupTransports() {
         connected = false;
         transportType = null;
         pingMs = null;
-        incomingChunks = Object.create(null);
+        myGuestKey = "p2";
+        guestIncomingChunks = Object.create(null);
         if (pingInterval) {
             clearInterval(pingInterval);
             pingInterval = null;
         }
+        for (const k in guestLinks) {
+            const g = guestLinks[k];
+            if (g.conn) { try { g.conn.close(); } catch (_) {} }
+            if (g.dc) { try { g.dc.close(); } catch (_) {} }
+        }
+        guestLinks = Object.create(null);
         if (peerConn) {
             try { peerConn.close(); } catch (_) {}
             peerConn = null;
@@ -607,6 +763,8 @@ const PvpNetwork = (function() {
             try { manualPc.close(); } catch (_) {}
             manualPc = null;
         }
+        const badgeEl = document.getElementById("pvp-guest-slot-badge");
+        if (badgeEl) badgeEl.innerText = "";
         const startBtn = document.getElementById("btn-pvp-start-match");
         if (startBtn) {
             startBtn.disabled = true;
@@ -615,7 +773,7 @@ const PvpNetwork = (function() {
     }
 
     function disconnect() {
-        if (connected) {
+        if (isAnyConnected()) {
             sendPacket({ kind: "bye" });
         }
         cleanupTransports();
@@ -628,7 +786,57 @@ const PvpNetwork = (function() {
         }
     }
 
-    function _sendRawWireFrame(frameObj, preSerializedJson) {
+    function _sendRawToGuest(guestEntry, frameObj, preSerializedJson) {
+        if (!guestEntry || !frameObj) return false;
+        try {
+            if (guestEntry.transport === "peerjs" && guestEntry.conn && guestEntry.conn.open) {
+                guestEntry.conn.send(frameObj);
+                return true;
+            } else if (guestEntry.transport === "manual-webrtc" && guestEntry.dc && guestEntry.dc.readyState === "open") {
+                guestEntry.dc.send(preSerializedJson !== undefined ? preSerializedJson : JSON.stringify(frameObj));
+                return true;
+            } else if (guestEntry.transport === "broadcast" && bcChannel) {
+                bcChannel.postMessage({ sender: bcPeerId, target: guestEntry.bcSenderId, payload: frameObj });
+                return true;
+            }
+        } catch (err) {
+            console.warn("[PvP] _sendRawToGuest error:", err);
+        }
+        return false;
+    }
+
+    function _sendToGuest(guestEntry, obj) {
+        if (!guestEntry || !obj) return false;
+        if (guestEntry.transport === "broadcast") {
+            return _sendRawToGuest(guestEntry, obj);
+        }
+        let raw;
+        try {
+            raw = JSON.stringify(obj);
+        } catch (err) {
+            console.warn("[PvP] Packet serialization error:", err);
+            return false;
+        }
+        if (raw.length <= CHUNK_MAX_CHARS) {
+            return _sendRawToGuest(guestEntry, obj, raw);
+        }
+        const total = Math.ceil(raw.length / CHUNK_MAX_CHARS);
+        if (total > MAX_CHUNK_PARTS) {
+            console.warn("[PvP] Packet exceeds max chunk parts (" + total + ").");
+            return false;
+        }
+        const msgId = nextChunkId++;
+        if (nextChunkId > 1000000000) nextChunkId = 1;
+        for (let idx = 0; idx < total; idx++) {
+            const slice = raw.slice(idx * CHUNK_MAX_CHARS, (idx + 1) * CHUNK_MAX_CHARS);
+            if (!_sendRawToGuest(guestEntry, { kind: "chunk", id: msgId, idx: idx, total: total, data: slice })) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    function _sendRawGuestFrame(frameObj, preSerializedJson) {
         if (!connected || !frameObj) return false;
         try {
             if (transportType === "peerjs" && peerConn && peerConn.open) {
@@ -642,15 +850,24 @@ const PvpNetwork = (function() {
                 return true;
             }
         } catch (err) {
-            console.warn("[PvP] _sendRawWireFrame error:", err);
+            console.warn("[PvP] _sendRawGuestFrame error:", err);
         }
         return false;
     }
 
-    function sendPacket(obj) {
-        if (!connected || !obj) return false;
+    function sendPacket(obj, excludeGuestKey) {
+        if (!obj) return false;
+        if (role === "host") {
+            let anySent = false;
+            for (const k in guestLinks) {
+                if (excludeGuestKey && k === excludeGuestKey) continue;
+                if (_sendToGuest(guestLinks[k], obj)) anySent = true;
+            }
+            return anySent;
+        }
+        if (!connected) return false;
         if (transportType === "broadcast") {
-            return _sendRawWireFrame(obj);
+            return _sendRawGuestFrame(obj);
         }
         let raw;
         try {
@@ -660,7 +877,7 @@ const PvpNetwork = (function() {
             return false;
         }
         if (raw.length <= CHUNK_MAX_CHARS) {
-            return _sendRawWireFrame(obj, raw);
+            return _sendRawGuestFrame(obj, raw);
         }
         const total = Math.ceil(raw.length / CHUNK_MAX_CHARS);
         if (total > MAX_CHUNK_PARTS) {
@@ -671,32 +888,35 @@ const PvpNetwork = (function() {
         if (nextChunkId > 1000000000) nextChunkId = 1;
         for (let idx = 0; idx < total; idx++) {
             const slice = raw.slice(idx * CHUNK_MAX_CHARS, (idx + 1) * CHUNK_MAX_CHARS);
-            if (!_sendRawWireFrame({ kind: "chunk", id: msgId, idx: idx, total: total, data: slice })) {
+            if (!_sendRawGuestFrame({ kind: "chunk", id: msgId, idx: idx, total: total, data: slice })) {
                 return false;
             }
         }
         return true;
     }
 
-    function _handleIncomingChunk(msg) {
+    function _handleIncomingChunk(msg, fromGuestKey) {
         const id = msg.id;
         const idx = msg.idx | 0;
         const total = msg.total | 0;
         if (id === undefined || id === null || total <= 1 || total > MAX_CHUNK_PARTS || idx < 0 || idx >= total || typeof msg.data !== "string") {
             return;
         }
+        const bucket = (role === "host" && fromGuestKey && guestLinks[fromGuestKey])
+            ? guestLinks[fromGuestKey].incomingChunks
+            : guestIncomingChunks;
         const now = performance.now();
-        for (const k in incomingChunks) {
-            if (now - incomingChunks[k].ts > CHUNK_TTL_MS) {
-                delete incomingChunks[k];
+        for (const k in bucket) {
+            if (now - bucket[k].ts > CHUNK_TTL_MS) {
+                delete bucket[k];
             }
         }
-        let entry = incomingChunks[id];
+        let entry = bucket[id];
         if (!entry) {
             entry = { total: total, count: 0, parts: new Array(total), ts: now };
-            incomingChunks[id] = entry;
+            bucket[id] = entry;
         } else if (entry.total !== total) {
-            delete incomingChunks[id];
+            delete bucket[id];
             return;
         }
         if (entry.parts[idx] === undefined) {
@@ -706,7 +926,7 @@ const PvpNetwork = (function() {
         }
         if (entry.count === entry.total) {
             const fullJson = entry.parts.join("");
-            delete incomingChunks[id];
+            delete bucket[id];
             let parsed = null;
             try {
                 parsed = JSON.parse(fullJson);
@@ -715,18 +935,66 @@ const PvpNetwork = (function() {
                 return;
             }
             if (parsed && parsed.kind !== "chunk") {
-                handleIncomingPacket(parsed);
+                handleIncomingPacket(parsed, fromGuestKey);
             }
         }
     }
 
-    function onTransportConnected(viaType) {
+    function _allocateGuestKey() {
+        const cfg = readHostLobbyConfig();
+        const req = cfg.requiredGuests || ["p2"];
+        for (let i = 0; i < req.length; i++) {
+            if (!guestLinks[req[i]]) return req[i];
+        }
+        const maxGuests = (cfg.matchFormat === "2v2") ? 3 : 1;
+        if (getConnectedGuestKeys().length >= maxGuests) return null;
+        for (let i = 0; i < PVP_GUEST_KEYS.length; i++) {
+            if (!guestLinks[PVP_GUEST_KEYS[i]]) return PVP_GUEST_KEYS[i];
+        }
+        return null;
+    }
+
+    function onHostGuestConnected(guestKey, viaType, handles) {
+        const entry = {
+            key: guestKey,
+            transport: viaType,
+            conn: handles.conn || null,
+            dc: handles.dc || null,
+            bcSenderId: handles.bcSenderId || null,
+            pingMs: null,
+            incomingChunks: Object.create(null)
+        };
+        guestLinks[guestKey] = entry;
+        _ensurePingTimer();
+        _sendToGuest(entry, { kind: "welcome", guestKey: guestKey, buildId: PVP_BUILD_ID });
+        _sendToGuest(entry, { kind: "hello", buildId: PVP_BUILD_ID, terrainHash: computeTerrainChecksum() });
+        _sendToGuest(entry, { kind: "ping", ts: performance.now() });
+        updateHostLobbyState();
+        broadcastLobbyConfig();
+        PvpLockstep.updateHudBadge(false);
+        return entry;
+    }
+
+    function onHostGuestDisconnected(guestKey, reason) {
+        const had = Boolean(guestLinks[guestKey]);
+        delete guestLinks[guestKey];
+        if (!had) return;
+        updateLobbyPingPill();
+        PvpLockstep.updateHudBadge(false);
+        const label = _formatGuestLabel(guestKey);
+        if (isGameStarted && gameDifficulty === "pvp" && !isGameOver) {
+            if (typeof showStatusLog === "function") showStatusLog(reason || (label + " disconnected."));
+        } else {
+            updateHostLobbyState(reason || (label + " disconnected."));
+        }
+    }
+
+    function onGuestConnected(viaType) {
         if (connected) return;
         connected = true;
         transportType = viaType;
-        incomingChunks = Object.create(null);
+        guestIncomingChunks = Object.create(null);
 
-        // Close unused secondary listeners cleanly
         if (viaType !== "broadcast" && bcChannel) {
             try { bcChannel.close(); } catch (_) {}
             bcChannel = null;
@@ -737,29 +1005,14 @@ const PvpNetwork = (function() {
         }
 
         const viaLabel = viaType === "broadcast" ? "Local Tab Link" : (viaType === "manual-webrtc" ? "Direct WebRTC" : "Online P2P");
-        if (role === "host") {
-            setLobbyStatus("Opponent joined via " + viaLabel + "! Ready to start match.", "ok");
-            const startBtn = document.getElementById("btn-pvp-start-match");
-            if (startBtn) {
-                startBtn.disabled = false;
-                startBtn.innerHTML = getIconSVG("swords_crossed") + " Start PvP Match!";
-            }
-            broadcastLobbyConfig();
-        } else {
-            setLobbyStatus("Connected to Host via " + viaLabel + "! Waiting for Host to start match...", "ok");
-        }
-
-        pingInterval = setInterval(function() {
-            if (connected) {
-                sendPacket({ kind: "ping", ts: performance.now() });
-            }
-        }, 1500);
+        setLobbyStatus("Connected to Host via " + viaLabel + "! Waiting for Host to start match...", "ok");
+        _ensurePingTimer();
         sendPacket({ kind: "hello", buildId: PVP_BUILD_ID, terrainHash: computeTerrainChecksum() });
         sendPacket({ kind: "ping", ts: performance.now() });
         PvpLockstep.updateHudBadge(false);
     }
 
-    function onTransportDisconnected(reason) {
+    function onGuestDisconnected(reason) {
         if (!connected && !isGameStarted) return;
         connected = false;
         if (pingInterval) {
@@ -767,99 +1020,141 @@ const PvpNetwork = (function() {
             pingInterval = null;
         }
         PvpLockstep.updateHudBadge(false);
-        const msg = reason || "Opponent disconnected.";
+        const msg = reason || "Host disconnected.";
         if (isGameStarted && gameDifficulty === "pvp" && !isGameOver) {
             if (typeof showStatusLog === "function") showStatusLog(msg);
         } else {
             setLobbyStatus(msg, "error");
-            const startBtn = document.getElementById("btn-pvp-start-match");
-            if (startBtn) {
-                startBtn.disabled = true;
-                startBtn.innerText = "Start PvP Match (Waiting for Player 2...)";
-            }
         }
     }
 
-    function handleIncomingPacket(msg) {
+    function handleIncomingPacket(msg, fromGuestKey) {
         if (!msg || typeof msg !== "object") return;
         switch (msg.kind) {
             case "chunk":
-                _handleIncomingChunk(msg);
+                _handleIncomingChunk(msg, fromGuestKey);
+                break;
+            case "welcome":
+                if (role === "guest" && msg.guestKey) {
+                    myGuestKey = msg.guestKey;
+                }
                 break;
             case "ping":
-                sendPacket({ kind: "pong", ts: msg.ts });
+                if (role === "host" && fromGuestKey && guestLinks[fromGuestKey]) {
+                    _sendToGuest(guestLinks[fromGuestKey], { kind: "pong", ts: msg.ts });
+                } else {
+                    sendPacket({ kind: "pong", ts: msg.ts });
+                }
                 break;
             case "pong":
                 if (typeof msg.ts === "number") {
-                    pingMs = Math.max(1, Math.round(performance.now() - msg.ts));
-                    const pingSpan = document.getElementById("pvp-lobby-ping");
-                    if (pingSpan) pingSpan.innerText = "Ping: " + pingMs + " ms";
+                    const rtt = Math.max(1, Math.round(performance.now() - msg.ts));
+                    if (role === "host" && fromGuestKey && guestLinks[fromGuestKey]) {
+                        guestLinks[fromGuestKey].pingMs = rtt;
+                    } else {
+                        pingMs = rtt;
+                    }
+                    updateLobbyPingPill();
                     PvpLockstep.updateHudBadge();
                 }
                 break;
             case "hello": {
                 if (msg.buildId !== PVP_BUILD_ID) {
-                    const startBtn = document.getElementById("btn-pvp-start-match");
-                    if (startBtn) {
-                        startBtn.disabled = true;
-                        startBtn.innerText = "Version Mismatch";
+                    if (role === "host" && fromGuestKey) {
+                        onHostGuestDisconnected(fromGuestKey, "Version mismatch from " + _formatGuestLabel(fromGuestKey) + "! Ensure all browsers reloaded.");
+                    } else {
+                        onGuestDisconnected("Version mismatch! Ensure all browsers reloaded the latest game.");
                     }
-                    onTransportDisconnected("Version mismatch! Ensure both browsers reloaded the latest game.");
                 }
                 break;
             }
             case "lobby_config":
-                if (role === "guest" && msg.summary) {
+                if (role === "guest") {
                     const guestSummary = document.getElementById("pvp-guest-rules-summary");
-                    if (guestSummary) guestSummary.innerText = "Host Rules: " + msg.summary;
+                    if (guestSummary && msg.summary) guestSummary.innerText = "Host Rules: " + msg.summary;
+                    const badgeEl = document.getElementById("pvp-guest-slot-badge");
+                    if (badgeEl) {
+                        const assignedFac = (msg.assignedByGuest && msg.assignedByGuest[myGuestKey]) || null;
+                        if (assignedFac && typeof getFactionName === "function") {
+                            const teamNum = (msg.teamByFaction && msg.teamByFaction[assignedFac]) || (typeof FACTION_META !== "undefined" && FACTION_META[assignedFac] ? FACTION_META[assignedFac].team : 1);
+                            const hex = (typeof getFactionCssHex === "function") ? getFactionCssHex(assignedFac) : "#3e2723";
+                            badgeEl.innerHTML = `Your Slot: <span style="color:${hex};">${_formatGuestLabel(myGuestKey)} — ${getFactionName(assignedFac)} (Team ${teamNum})</span>`;
+                        } else if (assignedFac === null && msg.matchFormat === "2v2") {
+                            badgeEl.innerHTML = `<span style="color:#c62828;">${_formatGuestLabel(myGuestKey)} has no slot assigned yet — ask Host to pick ${_formatGuestLabel(myGuestKey)}.</span>`;
+                        } else {
+                            badgeEl.innerText = "";
+                        }
+                    }
                 }
                 break;
             case "match_start":
                 if (role === "guest") {
                     if (msg.buildId !== PVP_BUILD_ID) {
-                        onTransportDisconnected("Host game build mismatch! Refresh and reconnect.");
+                        onGuestDisconnected("Host game build mismatch! Refresh and reconnect.");
                         break;
                     }
-                    launchPvpMatch(msg, "blue");
+                    launchPvpMatch(msg);
                 }
                 break;
             case "turn":
                 PvpLockstep.receiveRemoteTurn(msg);
+                if (role === "host" && fromGuestKey) {
+                    sendPacket(msg, fromGuestKey);
+                }
                 break;
-            case "turn_req":
-                PvpLockstep.handleTurnRequest(msg.turn);
+            case "turn_req": {
+                const replyFn = (role === "host" && fromGuestKey && guestLinks[fromGuestKey])
+                    ? (pkt) => _sendToGuest(guestLinks[fromGuestKey], pkt)
+                    : null;
+                PvpLockstep.handleTurnRequest(msg.turn, msg.missing, replyFn);
                 break;
+            }
             case "pause":
                 if (isGameStarted && gameDifficulty === "pvp") {
                     window.isPaused = !!msg.paused;
                     const pm = document.getElementById("pause-menu");
                     if (pm) pm.style.display = window.isPaused ? "flex" : "none";
                     if (typeof showStatusLog === "function") {
-                        showStatusLog(window.isPaused ? "Match paused by opponent." : "Match resumed.");
+                        showStatusLog(window.isPaused ? "Match paused by a player." : "Match resumed.");
+                    }
+                    if (role === "host" && fromGuestKey) {
+                        sendPacket({ kind: "pause", paused: !!msg.paused }, fromGuestKey);
                     }
                 }
                 break;
             case "bye":
-                onTransportDisconnected("Opponent left the match.");
+                if (role === "host" && fromGuestKey) {
+                    onHostGuestDisconnected(fromGuestKey, _formatGuestLabel(fromGuestKey) + " left the match.");
+                } else {
+                    onGuestDisconnected("Host left the match.");
+                }
                 break;
         }
     }
 
     function readPvpCustomMapInputs() {
+        const is2v2 = (_getMatchFormat() === "2v2");
         const wEl = document.getElementById("pvp-custom-w");
         const hEl = document.getElementById("pvp-custom-h");
         const kxEl = document.getElementById("pvp-custom-kx");
         const kzEl = document.getElementById("pvp-custom-kz");
+        const oxEl = document.getElementById("pvp-custom-ox");
+        const ozEl = document.getElementById("pvp-custom-oz");
         const raw = {
             width: wEl ? parseInt(wEl.value, 10) : 300,
             height: hEl ? parseInt(hEl.value, 10) : 300,
             redKeepX: kxEl ? parseInt(kxEl.value, 10) : -80,
-            redKeepZ: kzEl ? parseInt(kzEl.value, 10) : -40
+            redKeepZ: kzEl ? parseInt(kzEl.value, 10) : -40,
+            orangeKeepX: (is2v2 && oxEl) ? parseInt(oxEl.value, 10) : undefined,
+            orangeKeepZ: (is2v2 && ozEl) ? parseInt(ozEl.value, 10) : undefined,
+            hasSecondSlot: is2v2
         };
         return (typeof sanitizeCustomMapSpec === "function") ? sanitizeCustomMapSpec(raw) : raw;
     }
 
     function readHostLobbyConfig() {
+        const matchFormat = _getMatchFormat();
+        const is2v2 = (matchFormat === "2v2");
         const modeEl = document.getElementById("pvp-map-mode-select");
         const seedEl = document.getElementById("pvp-seed-input");
         const fallbackMode = (modeEl && modeEl.value) ? modeEl.value : ((typeof currentMapMode !== "undefined") ? currentMapMode : "standard");
@@ -869,55 +1164,177 @@ const PvpNetwork = (function() {
             ? parseMapCode(rawSeed, fallbackMode, fallbackCustom)
             : { mode: fallbackMode, seed: rawSeed || GameRNG.generateRandomSeed(), isCustom: !!rawSeed, customSpec: fallbackMode === "custom" ? fallbackCustom : null };
         const customMap = parsed.mode === "custom"
-            ? (parsed.customSpec || fallbackCustom)
+            ? (typeof sanitizeCustomMapSpec === "function" ? sanitizeCustomMapSpec(Object.assign({}, parsed.customSpec || fallbackCustom, { hasSecondSlot: is2v2 })) : (parsed.customSpec || fallbackCustom))
             : null;
         const mapLabel = customMap
             ? `Custom (${customMap.width}×${customMap.height})`
             : ((typeof getMapModeConfig === "function") ? getMapModeConfig(parsed.mode).label : parsed.mode);
+
+        // Build slot assignments
+        let hostFaction = "red";
+        const assignedByGuest = {};
+        const requiredGuests = [];
+        const humanFactions = [];
+        const matchSlots = {};
+        const teamByFaction = {};
+        let validationError = null;
+
+        if (!is2v2) {
+            matchSlots.red    = { faction: "red",    team: 1, controller: "human", botDifficulty: null };
+            matchSlots.orange = { faction: "orange", team: 1, controller: "empty", botDifficulty: null };
+            matchSlots.blue   = { faction: "blue",   team: 2, controller: "human", botDifficulty: null };
+            matchSlots.purple = { faction: "purple", team: 2, controller: "empty", botDifficulty: null };
+            assignedByGuest.p2 = "blue";
+            requiredGuests.push("p2");
+            humanFactions.push("red", "blue");
+            teamByFaction.red = 1; teamByFaction.orange = 1; teamByFaction.blue = 2; teamByFaction.purple = 2;
+        } else {
+            const slotIds = { red: "pvp-slot-red", orange: "pvp-slot-orange", blue: "pvp-slot-blue", purple: "pvp-slot-purple" };
+            const facList = (typeof ALL_FACTIONS !== "undefined") ? ALL_FACTIONS : ["red", "orange", "blue", "purple"];
+            let hostCount = 0;
+            let t1Active = false;
+            let t2Active = false;
+            for (let i = 0; i < facList.length; i++) {
+                const f = facList[i];
+                const team = (typeof FACTION_META !== "undefined" && FACTION_META[f]) ? FACTION_META[f].team : (f === "red" || f === "orange" ? 1 : 2);
+                teamByFaction[f] = team;
+                const val = document.getElementById(slotIds[f])?.value || "empty";
+                if (val === "host") {
+                    hostCount++;
+                    hostFaction = f;
+                    humanFactions.push(f);
+                    matchSlots[f] = { faction: f, team: team, controller: "human", botDifficulty: null };
+                    if (team === 1) t1Active = true; else t2Active = true;
+                } else if (PVP_GUEST_KEYS.includes(val)) {
+                    assignedByGuest[val] = f;
+                    requiredGuests.push(val);
+                    humanFactions.push(f);
+                    matchSlots[f] = { faction: f, team: team, controller: "human", botDifficulty: null };
+                    if (team === 1) t1Active = true; else t2Active = true;
+                } else if (val === "empty") {
+                    matchSlots[f] = { faction: f, team: team, controller: "empty", botDifficulty: null };
+                } else {
+                    matchSlots[f] = { faction: f, team: team, controller: "bot", botDifficulty: val };
+                    if (team === 1) t1Active = true; else t2Active = true;
+                }
+            }
+            if (hostCount !== 1) validationError = "Assign exactly one slot to Host (You).";
+            else if (requiredGuests.length === 0) validationError = "Assign at least one Guest slot (Player 2–4) for Online PvP.";
+            else if (!t1Active || !t2Active) validationError = "Each team needs at least one active player or bot.";
+        }
+
+        const roleLabelFor = (f) => {
+            if (f === hostFaction) return "Host";
+            for (const gk in assignedByGuest) {
+                if (assignedByGuest[gk] === f) return gk.toUpperCase();
+            }
+            const s = matchSlots[f];
+            if (!s || s.controller === "empty") return "Empty";
+            return s.botDifficulty.charAt(0).toUpperCase() + s.botDifficulty.slice(1);
+        };
+        const formatDesc = is2v2
+            ? `2v2 (T1: R=${roleLabelFor("red")}, O=${roleLabelFor("orange")} vs T2: B=${roleLabelFor("blue")}, P=${roleLabelFor("purple")})`
+            : "1v1";
+
+        let resObj, gearCount, resLabel;
         if (currentPresetKey !== "custom" && PVP_PRESETS[currentPresetKey]) {
             const p = PVP_PRESETS[currentPresetKey];
-            return {
-                presetKey: currentPresetKey,
-                mapMode: parsed.mode,
-                customMap: customMap,
-                seed: parsed.isCustom ? parsed.seed : null,
-                summary: mapLabel + " | " + p.label,
-                resources: Object.assign({}, p.resources),
-                startingGearCount: p.startingGearCount
+            resObj = Object.assign({}, p.resources);
+            gearCount = p.startingGearCount;
+            resLabel = p.label;
+        } else {
+            const clampInt = (id, fallback) => {
+                const v = parseInt(document.getElementById(id)?.value, 10);
+                return isNaN(v) ? fallback : Math.max(0, Math.min(999999, v));
             };
+            resObj = {
+                gold: clampInt("pvp-res-gold", 200),
+                food: clampInt("pvp-res-food", 200),
+                premium_food: clampInt("pvp-res-bread", 100),
+                wood: clampInt("pvp-res-wood", 200),
+                stone: clampInt("pvp-res-stone", 200),
+                iron: clampInt("pvp-res-iron", 200),
+                brew: 0,
+                furniture: 0,
+                gem: 0,
+                fine_wares: 0
+            };
+            gearCount = Math.min(50, clampInt("pvp-res-gear", 5));
+            resLabel = `Custom (${resObj.gold}g, ${resObj.food} food, ${resObj.wood}w, ${resObj.stone}s, ${resObj.iron}i, ${gearCount} gear)`;
         }
-        const clampInt = (id, fallback) => {
-            const v = parseInt(document.getElementById(id)?.value, 10);
-            return isNaN(v) ? fallback : Math.max(0, Math.min(999999, v));
-        };
-        const res = {
-            gold: clampInt("pvp-res-gold", 200),
-            food: clampInt("pvp-res-food", 200),
-            premium_food: clampInt("pvp-res-bread", 100),
-            wood: clampInt("pvp-res-wood", 200),
-            stone: clampInt("pvp-res-stone", 200),
-            iron: clampInt("pvp-res-iron", 200),
-            brew: 0,
-            furniture: 0,
-            gem: 0,
-            fine_wares: 0
-        };
-        const gear = Math.min(50, clampInt("pvp-res-gear", 5));
+
         return {
-            presetKey: "custom",
+            matchFormat: matchFormat,
+            matchSlots: matchSlots,
+            hostFaction: hostFaction,
+            assignedByGuest: assignedByGuest,
+            requiredGuests: requiredGuests,
+            humanFactions: humanFactions,
+            teamByFaction: teamByFaction,
+            validationError: validationError,
+            presetKey: currentPresetKey,
             mapMode: parsed.mode,
             customMap: customMap,
             seed: parsed.isCustom ? parsed.seed : null,
-            summary: `${mapLabel} | Custom (${res.gold}g, ${res.food} food, ${res.wood}w, ${res.stone}s, ${res.iron}i, ${gear} gear)`,
-            resources: res,
-            startingGearCount: gear
+            summary: `${formatDesc} | ${mapLabel} | ${resLabel}`,
+            resources: resObj,
+            startingGearCount: gearCount
         };
     }
 
-    function broadcastLobbyConfig() {
-        if (role !== "host" || !connected) return;
+    function updateHostLobbyState(statusOverride) {
+        if (role !== "host") return;
         const cfg = readHostLobbyConfig();
-        sendPacket({ kind: "lobby_config", summary: cfg.summary });
+        const warnEl = document.getElementById("pvp-2v2-slot-warning");
+        if (warnEl) {
+            if (cfg.matchFormat === "2v2" && cfg.validationError) {
+                warnEl.innerText = cfg.validationError;
+                warnEl.style.display = "block";
+            } else {
+                warnEl.style.display = "none";
+            }
+        }
+        const missingGuests = cfg.requiredGuests.filter(k => !guestLinks[k]);
+        const readyCount = cfg.requiredGuests.length - missingGuests.length;
+        const totalReq = cfg.requiredGuests.length;
+        const startBtn = document.getElementById("btn-pvp-start-match");
+        if (startBtn) {
+            if (cfg.validationError) {
+                startBtn.disabled = true;
+                startBtn.innerText = "Fix Slot Assignments to Start";
+            } else if (missingGuests.length > 0) {
+                startBtn.disabled = true;
+                const waitStr = missingGuests.map(_formatGuestLabel).join(", ");
+                startBtn.innerText = `Start PvP Match (${readyCount}/${totalReq} Ready — Waiting for ${waitStr}...)`;
+            } else {
+                startBtn.disabled = false;
+                startBtn.innerHTML = getIconSVG("swords_crossed") + (cfg.matchFormat === "2v2" ? " Start 2v2 PvP Match!" : " Start PvP Match!");
+            }
+        }
+        if (statusOverride) {
+            setLobbyStatus(statusOverride, "error");
+        } else if (totalReq > 0 && missingGuests.length === 0) {
+            setLobbyStatus(`All ${totalReq} guest(s) connected! Ready to start match.`, "ok");
+        } else if (readyCount > 0) {
+            const waitStr = missingGuests.map(_formatGuestLabel).join(", ");
+            setLobbyStatus(`${readyCount}/${totalReq} guest(s) connected. Waiting for ${waitStr}...`, "info");
+        } else if (roomCode) {
+            setLobbyStatus(`Room Created! Share code ${roomCode} with your friend(s).`, "info");
+        }
+    }
+
+    function broadcastLobbyConfig() {
+        if (role !== "host") return;
+        updateHostLobbyState();
+        if (!isAnyConnected()) return;
+        const cfg = readHostLobbyConfig();
+        sendPacket({
+            kind: "lobby_config",
+            matchFormat: cfg.matchFormat,
+            summary: cfg.summary,
+            assignedByGuest: cfg.assignedByGuest,
+            teamByFaction: cfg.teamByFaction
+        });
     }
 
     // --- 1. ROOM CODE HOSTING & JOINING ---
@@ -928,13 +1345,32 @@ const PvpNetwork = (function() {
             bcChannel.onmessage = function(ev) {
                 const data = ev.data;
                 if (!data || data.sender === bcPeerId) return;
-                if (data.handshake === "join_req" && role === "host" && !connected) {
-                    bcChannel.postMessage({ sender: bcPeerId, handshake: "join_ack" });
-                    onTransportConnected("broadcast");
+                if (data.target && data.target !== bcPeerId) return;
+                if (data.handshake === "join_req" && role === "host") {
+                    // Check if already registered
+                    for (const k in guestLinks) {
+                        if (guestLinks[k].bcSenderId === data.sender) return;
+                    }
+                    const gk = _allocateGuestKey();
+                    if (!gk) return;
+                    bcChannel.postMessage({ sender: bcPeerId, target: data.sender, handshake: "join_ack", guestKey: gk });
+                    onHostGuestConnected(gk, "broadcast", { bcSenderId: data.sender });
                 } else if (data.handshake === "join_ack" && role === "guest" && !connected) {
-                    onTransportConnected("broadcast");
-                } else if (data.payload && transportType === "broadcast") {
-                    handleIncomingPacket(data.payload);
+                    if (data.guestKey) myGuestKey = data.guestKey;
+                    onGuestConnected("broadcast");
+                } else if (data.payload) {
+                    if (role === "host") {
+                        let fromKey = null;
+                        for (const k in guestLinks) {
+                            if (guestLinks[k].transport === "broadcast" && guestLinks[k].bcSenderId === data.sender) {
+                                fromKey = k;
+                                break;
+                            }
+                        }
+                        if (fromKey) handleIncomingPacket(data.payload, fromKey);
+                    } else if (transportType === "broadcast") {
+                        handleIncomingPacket(data.payload, null);
+                    }
                 }
             };
             if (role === "guest") {
@@ -955,9 +1391,10 @@ const PvpNetwork = (function() {
         }
 
         setupBroadcastChannelForCode(roomCode);
+        updateHostLobbyState();
 
         if (typeof Peer === "undefined") {
-            setLobbyStatus("Room " + roomCode + " ready locally (same-PC tabs). Online broker script unavailable — use Manual Direct Code below for online play.", "info");
+            setLobbyStatus("Room " + roomCode + " ready locally (same-PC tabs). Online broker script unavailable — use Manual Direct Code below for 2-player online play.", "info");
             return;
         }
 
@@ -972,18 +1409,16 @@ const PvpNetwork = (function() {
         }
 
         peerInstance.on("open", function() {
-            if (!connected) {
-                setLobbyStatus("Room Created! Share code " + roomCode + " with your opponent.", "info");
-            }
+            updateHostLobbyState();
         });
 
         peerInstance.on("connection", function(conn) {
-            if (connected) {
+            const gk = _allocateGuestKey();
+            if (!gk) {
                 try { conn.close(); } catch (_) {}
                 return;
             }
-            peerConn = conn;
-            wirePeerConnection(conn);
+            wireHostPeerConnection(gk, conn);
         });
 
         peerInstance.on("error", function(err) {
@@ -991,9 +1426,27 @@ const PvpNetwork = (function() {
                 hostRoom((retryCount || 0) + 1);
                 return;
             }
-            if (!connected) {
+            if (!isAnyConnected()) {
                 setLobbyStatus("Online signaling notice (" + (err && err.type ? err.type : "network") + "). Same-PC tabs still work, or expand Manual Direct Code below.", "error");
             }
+        });
+    }
+
+    function wireHostPeerConnection(guestKey, conn) {
+        let registered = false;
+        conn.on("open", function() {
+            if (registered) return;
+            registered = true;
+            onHostGuestConnected(guestKey, "peerjs", { conn: conn });
+        });
+        conn.on("data", function(data) {
+            handleIncomingPacket(data, guestKey);
+        });
+        conn.on("close", function() {
+            onHostGuestDisconnected(guestKey, _formatGuestLabel(guestKey) + " disconnected.");
+        });
+        conn.on("error", function(err) {
+            console.warn("[PvP] Host guest connection error (" + guestKey + "):", err);
         });
     }
 
@@ -1011,7 +1464,7 @@ const PvpNetwork = (function() {
         setupBroadcastChannelForCode(code);
 
         if (typeof Peer === "undefined") {
-            setLobbyStatus("Searching local tabs for " + code + " (online broker script unavailable — use Manual Direct Code for online play).", "error");
+            setLobbyStatus("Searching local tabs for " + code + " (online broker script unavailable — use Manual Direct Code for 2-player online play).", "error");
             return;
         }
 
@@ -1031,7 +1484,7 @@ const PvpNetwork = (function() {
                 serialization: "json"
             });
             peerConn = conn;
-            wirePeerConnection(conn);
+            wireGuestPeerConnection(conn);
         });
 
         peerInstance.on("error", function(err) {
@@ -1044,15 +1497,15 @@ const PvpNetwork = (function() {
         });
     }
 
-    function wirePeerConnection(conn) {
+    function wireGuestPeerConnection(conn) {
         conn.on("open", function() {
-            onTransportConnected("peerjs");
+            onGuestConnected("peerjs");
         });
         conn.on("data", function(data) {
-            handleIncomingPacket(data);
+            handleIncomingPacket(data, null);
         });
         conn.on("close", function() {
-            onTransportDisconnected("Opponent disconnected.");
+            onGuestDisconnected("Host disconnected.");
         });
         conn.on("error", function(err) {
             console.warn("[PvP] Peer connection error:", err);
@@ -1062,7 +1515,7 @@ const PvpNetwork = (function() {
         });
     }
 
-    // --- 2. MANUAL ZERO-SERVER WEBRTC INVITE/REPLY FALLBACK ---
+    // --- 2. MANUAL ZERO-SERVER WEBRTC INVITE/REPLY FALLBACK (2-PLAYER) ---
     function encodeManualBundle(obj) {
         return btoa(unescape(encodeURIComponent(JSON.stringify(obj))));
     }
@@ -1104,11 +1557,16 @@ const PvpNetwork = (function() {
     function wireManualDataChannel(dc) {
         manualDc = dc;
         dc.onopen = function() {
-            onTransportConnected("manual-webrtc");
+            if (role === "host") {
+                onHostGuestConnected("p2", "manual-webrtc", { dc: dc });
+            } else {
+                myGuestKey = "p2";
+                onGuestConnected("manual-webrtc");
+            }
         };
         dc.onmessage = function(ev) {
             try {
-                handleIncomingPacket(JSON.parse(ev.data));
+                handleIncomingPacket(JSON.parse(ev.data), role === "host" ? "p2" : null);
             } catch (err) {
                 console.warn("[PvP] Manual DataChannel parse error:", err);
             }
@@ -1117,7 +1575,8 @@ const PvpNetwork = (function() {
             console.warn("[PvP] Manual DataChannel error:", err);
         };
         dc.onclose = function() {
-            onTransportDisconnected("Opponent disconnected.");
+            if (role === "host") onHostGuestDisconnected("p2", "Player 2 disconnected.");
+            else onGuestDisconnected("Host disconnected.");
         };
     }
 
@@ -1180,9 +1639,16 @@ const PvpNetwork = (function() {
         }
     }
 
-    // --- 3. LAUNCH DETERMINISTIC PVP MATCH ---
-    function resetWorldForPvpSeed(seed, myFaction, resPreset, gearCount, mapMode, customMap) {
+    // --- 3. LAUNCH DETERMINISTIC 1v1 / 2v2 PVP MATCH ---
+    function resetWorldForPvpSeed(seed, myFaction, resPreset, gearCount, mapMode, customMap, matchFormat, matchSlots) {
         if (!scene && typeof init === "function") init();
+        const is2v2 = (matchFormat === "2v2" && matchSlots);
+        window.__mapPreviewIs2v2 = Boolean(is2v2);
+        if (is2v2 && typeof configureMatch2v2 === "function") {
+            configureMatch2v2(matchSlots);
+        } else if (typeof configureMatch1v1 === "function") {
+            configureMatch1v1("pvp");
+        }
         if (typeof window.setMapMode === "function") {
             window.setMapMode(mapMode || "standard", customMap);
         }
@@ -1225,9 +1691,13 @@ const PvpNetwork = (function() {
         projectiles.length = 0;
         particleEffects.length = 0;
         selectedEntities.length = 0;
-        soldierTrainingQueue = { red: [], blue: [] };
-        siegeTrainingQueue = { red: [], blue: [] };
+        soldierTrainingQueue = { red: [], orange: [], blue: [], purple: [] };
+        siegeTrainingQueue = { red: [], orange: [], blue: [], purple: [] };
         controlGroups = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: [], 8: [], 9: [], 0: [] };
+        window.__botCastleSpawnTiles = {};
+        const specBanner = document.getElementById("spectate-banner");
+        if (specBanner) specBanner.style.display = "none";
+
         isDragging = false;
         isGameOver = false;
         gameWinner = null;
@@ -1249,6 +1719,7 @@ const PvpNetwork = (function() {
         gameDifficulty = "pvp";
         hardBotWaveCount = 0;
         window.__pvpLockedSeed = true;
+        if (typeof resetBotStates === "function") resetBotStates();
         GameRNG.setSeed(seed, true);
 
         setLocalFaction(myFaction);
@@ -1272,7 +1743,7 @@ const PvpNetwork = (function() {
         if (typeof window.syncMapCodeUI === "function") window.syncMapCodeUI();
     }
 
-    function launchPvpMatch(startPayload, myFaction) {
+    function launchPvpMatch(startPayload) {
         const lobbyModal = document.getElementById("pvp-lobby-modal");
         if (lobbyModal) lobbyModal.style.display = "none";
         const startScreen = document.getElementById("start-screen");
@@ -1280,45 +1751,55 @@ const PvpNetwork = (function() {
         const gameOverScreen = document.getElementById("game-over-screen");
         if (gameOverScreen) gameOverScreen.style.display = "none";
 
+        const myFaction = (startPayload.assignedByGuest && startPayload.assignedByGuest[myGuestKey]) || "blue";
+        const matchFormat = startPayload.matchFormat === "2v2" ? "2v2" : "1v1";
         const matchMode = (typeof normalizeMapMode === "function")
             ? normalizeMapMode(startPayload.mapMode || "standard")
             : (startPayload.mapMode || "standard");
+
         resetWorldForPvpSeed(
             startPayload.seed,
             myFaction,
             startPayload.resources,
             startPayload.startingGearCount,
             matchMode,
-            startPayload.customMap || null
+            startPayload.customMap || null,
+            matchFormat,
+            startPayload.matchSlots || null
         );
 
-        if (myFaction === "blue" && typeof startPayload.terrainHash === "number" && computeTerrainChecksum() !== startPayload.terrainHash) {
-            onTransportDisconnected("Host map checksum mismatch! Refresh and reconnect.");
+        if (typeof startPayload.terrainHash === "number" && computeTerrainChecksum() !== startPayload.terrainHash) {
+            onGuestDisconnected("Host map checksum mismatch! Refresh and reconnect.");
             return;
         }
 
-        PvpLockstep.startSession();
+        const humans = startPayload.humanFactions || ["red", "blue"];
+        const hostFac = startPayload.hostFaction || "red";
+        PvpLockstep.startSession(humans, hostFac);
         isGameStarted = true;
         startMusic();
         updateUI();
         updateSelectionHUD();
 
-        const teamLabel = matchMode === "lane"
-            ? (myFaction === "blue" ? "BLUE Kingdom (East)" : "RED Kingdom (West)")
-            : (matchMode === "custom"
-                ? (myFaction === "blue" ? "BLUE Kingdom" : "RED Kingdom")
-                : (myFaction === "blue" ? "BLUE Kingdom (Northeast)" : "RED Kingdom (Southwest)"));
+        const fName = (typeof getFactionName === "function") ? getFactionName(myFaction).toUpperCase() : myFaction.toUpperCase();
+        const tNum = (typeof getFactionTeam === "function") ? getFactionTeam(myFaction) : (myFaction === "blue" ? 2 : 1);
         if (typeof showStatusLog === "function") {
-            showStatusLog("PvP Match Started! You command the " + teamLabel + ".");
+            showStatusLog(`PvP Match Started! You command the ${fName} Kingdom (Team ${tNum}).`);
         }
     }
 
     function hostStartMatch() {
-        if (role !== "host" || !connected) {
-            setLobbyStatus("Wait for an opponent to join before starting!", "error");
+        if (role !== "host") return;
+        const cfg = readHostLobbyConfig();
+        if (cfg.validationError) {
+            setLobbyStatus(cfg.validationError, "error");
             return;
         }
-        const cfg = readHostLobbyConfig();
+        const missingGuests = cfg.requiredGuests.filter(k => !guestLinks[k]);
+        if (missingGuests.length > 0) {
+            setLobbyStatus("Waiting for " + missingGuests.map(_formatGuestLabel).join(", ") + " to join!", "error");
+            return;
+        }
         const seed = cfg.seed || GameRNG.generateRandomSeed();
         const matchMode = cfg.mapMode || "standard";
         const customMap = matchMode === "custom" ? cfg.customMap : null;
@@ -1330,10 +1811,15 @@ const PvpNetwork = (function() {
         const gameOverScreen = document.getElementById("game-over-screen");
         if (gameOverScreen) gameOverScreen.style.display = "none";
 
-        resetWorldForPvpSeed(seed, "red", cfg.resources, cfg.startingGearCount, matchMode, customMap);
+        resetWorldForPvpSeed(seed, cfg.hostFaction, cfg.resources, cfg.startingGearCount, matchMode, customMap, cfg.matchFormat, cfg.matchSlots);
         const payload = {
             kind: "match_start",
             buildId: PVP_BUILD_ID,
+            matchFormat: cfg.matchFormat,
+            matchSlots: cfg.matchSlots,
+            humanFactions: cfg.humanFactions,
+            hostFaction: cfg.hostFaction,
+            assignedByGuest: cfg.assignedByGuest,
             mapMode: matchMode,
             customMap: customMap,
             terrainHash: computeTerrainChecksum(),
@@ -1343,17 +1829,16 @@ const PvpNetwork = (function() {
         };
         sendPacket(payload);
 
-        PvpLockstep.startSession();
+        PvpLockstep.startSession(cfg.humanFactions, cfg.hostFaction);
         isGameStarted = true;
         startMusic();
         updateUI();
         updateSelectionHUD();
 
-        const teamLabel = matchMode === "lane"
-            ? "RED Kingdom (West)"
-            : (matchMode === "custom" ? "RED Kingdom" : "RED Kingdom (Southwest)");
+        const fName = (typeof getFactionName === "function") ? getFactionName(cfg.hostFaction).toUpperCase() : cfg.hostFaction.toUpperCase();
+        const tNum = (typeof getFactionTeam === "function") ? getFactionTeam(cfg.hostFaction) : 1;
         if (typeof showStatusLog === "function") {
-            showStatusLog("PvP Match Started! You command the " + teamLabel + ".");
+            showStatusLog(`PvP Match Started! You command the ${fName} Kingdom (Team ${tNum}).`);
         }
     }
 
@@ -1380,6 +1865,57 @@ const PvpNetwork = (function() {
         }
     }
 
+    function _renderPvpCustomPreview(spec) {
+        if (typeof window.drawCustomMapPreview !== "function") return;
+        const canvas = document.getElementById("pvp-custom-map-preview");
+        const is2v2 = (_getMatchFormat() === "2v2");
+        if (canvas) window.drawCustomMapPreview(canvas, spec || readPvpCustomMapInputs(), is2v2, _pvpCustomPlacementSlot);
+    }
+
+    function _writePvpCustomMapInputs(spec) {
+        const wEl = document.getElementById("pvp-custom-w");
+        const hEl = document.getElementById("pvp-custom-h");
+        const kxEl = document.getElementById("pvp-custom-kx");
+        const kzEl = document.getElementById("pvp-custom-kz");
+        const oxEl = document.getElementById("pvp-custom-ox");
+        const ozEl = document.getElementById("pvp-custom-oz");
+        const blueLbl = document.getElementById("pvp-custom-blue-label");
+        const purpleLbl = document.getElementById("pvp-custom-purple-label");
+        if (wEl) wEl.value = spec.width;
+        if (hEl) hEl.value = spec.height;
+        if (kxEl) kxEl.value = spec.redKeepX;
+        if (kzEl) kzEl.value = spec.redKeepZ;
+        if (oxEl && spec.orangeKeepX !== undefined) oxEl.value = spec.orangeKeepX;
+        if (ozEl && spec.orangeKeepZ !== undefined) ozEl.value = spec.orangeKeepZ;
+        if (blueLbl) blueLbl.innerText = `Blue: (${spec.redKeepX === 0 ? 0 : -spec.redKeepX}, ${spec.redKeepZ === 0 ? 0 : -spec.redKeepZ})`;
+        if (purpleLbl && spec.orangeKeepX !== undefined) purpleLbl.innerText = `Purple: (${spec.orangeKeepX === 0 ? 0 : -spec.orangeKeepX}, ${spec.orangeKeepZ === 0 ? 0 : -spec.orangeKeepZ})`;
+        const pRed = document.getElementById("btn-pvp-place-red");
+        const pOrg = document.getElementById("btn-pvp-place-orange");
+        if (pRed) {
+            pRed.style.borderColor = _pvpCustomPlacementSlot === "red" ? "#ffd54f" : "#8b5a2b";
+            pRed.style.boxShadow = _pvpCustomPlacementSlot === "red" ? "0 0 0 1px #ffd54f" : "none";
+        }
+        if (pOrg) {
+            pOrg.style.borderColor = _pvpCustomPlacementSlot === "orange" ? "#ffd54f" : "#8b5a2b";
+            pOrg.style.boxShadow = _pvpCustomPlacementSlot === "orange" ? "0 0 0 1px #ffd54f" : "none";
+        }
+    }
+
+    function _syncPvpFormatUI() {
+        const is2v2 = (_getMatchFormat() === "2v2");
+        const slotsBox = document.getElementById("pvp-2v2-slots-box");
+        if (slotsBox) slotsBox.style.display = is2v2 ? "block" : "none";
+        const row2v2 = document.getElementById("pvp-custom-2v2-row");
+        if (row2v2) row2v2.style.display = is2v2 ? "flex" : "none";
+        const pRed = document.getElementById("btn-pvp-place-red");
+        const pOrg = document.getElementById("btn-pvp-place-orange");
+        if (pRed) pRed.style.display = is2v2 ? "inline-block" : "none";
+        if (pOrg) pOrg.style.display = is2v2 ? "inline-block" : "none";
+        const centerBtn = document.getElementById("btn-pvp-custom-center-keeps");
+        if (centerBtn) centerBtn.innerText = is2v2 ? "Auto 4 Corners" : "Auto 50/50 Ends";
+        if (!is2v2) _pvpCustomPlacementSlot = "red";
+    }
+
     function openLobby(initialJoinCode) {
         const modal = document.getElementById("pvp-lobby-modal");
         if (!modal) return;
@@ -1389,25 +1925,17 @@ const PvpNetwork = (function() {
         if (!initialJoinCode) {
             const curMode = (typeof currentMapMode !== "undefined") ? currentMapMode : "standard";
             const curSeed = (typeof GameRNG !== "undefined" && GameRNG.getSeed) ? GameRNG.getSeed() : "133742";
-            const curSpec = (typeof window !== "undefined" && window.__currentCustomMapSpec)
+            const curSpecRaw = (typeof window !== "undefined" && window.__currentCustomMapSpec)
                 ? window.__currentCustomMapSpec
                 : { width: 300, height: 300, redKeepX: -80, redKeepZ: -40 };
+            const is2v2 = (_getMatchFormat() === "2v2");
+            const curSpec = (typeof sanitizeCustomMapSpec === "function") ? sanitizeCustomMapSpec(Object.assign({}, curSpecRaw, { hasSecondSlot: is2v2 })) : curSpecRaw;
+            _syncPvpFormatUI();
             if (modeEl) modeEl.value = curMode;
             if (customBox) customBox.style.display = curMode === "custom" ? "block" : "none";
-            const wEl = document.getElementById("pvp-custom-w");
-            const hEl = document.getElementById("pvp-custom-h");
-            const kxEl = document.getElementById("pvp-custom-kx");
-            const kzEl = document.getElementById("pvp-custom-kz");
-            const blueLbl = document.getElementById("pvp-custom-blue-label");
-            if (wEl) wEl.value = curSpec.width;
-            if (hEl) hEl.value = curSpec.height;
-            if (kxEl) kxEl.value = curSpec.redKeepX;
-            if (kzEl) kzEl.value = curSpec.redKeepZ;
-            if (blueLbl) blueLbl.innerText = `Blue: (${curSpec.redKeepX === 0 ? 0 : -curSpec.redKeepX}, ${curSpec.redKeepZ === 0 ? 0 : -curSpec.redKeepZ})`;
-            if (seedEl && typeof formatMapCode === "function") seedEl.value = formatMapCode(curMode, curSeed, curSpec);
-            if (curMode === "custom" && typeof window.drawCustomMapPreview === "function") {
-                window.drawCustomMapPreview(document.getElementById("pvp-custom-map-preview"), curSpec);
-            }
+            _writePvpCustomMapInputs(curSpec);
+            if (seedEl && typeof formatMapCode === "function") seedEl.value = formatMapCode(curMode, curSeed, curSpec, is2v2);
+            if (curMode === "custom") _renderPvpCustomPreview(curSpec);
         }
         modal.style.display = "flex";
         if (initialJoinCode) {
@@ -1446,9 +1974,9 @@ const PvpNetwork = (function() {
         if (btnCopyCode) {
             btnCopyCode.addEventListener("click", () => {
                 if (!roomCode) return;
-                navigator.clipboard?.writeText(roomCode);
-                btnCopyCode.innerText = "Copied!";
-                setTimeout(() => { btnCopyCode.innerText = "Copy Code"; }, 1400);
+                if (typeof window.copyTextToClipboardSafe === "function") {
+                    window.copyTextToClipboardSafe(roomCode, btnCopyCode, "Copy Code");
+                }
             });
         }
 
@@ -1458,9 +1986,9 @@ const PvpNetwork = (function() {
                 if (!roomCode) return;
                 const url = new URL(window.location.href);
                 url.searchParams.set("join", roomCode);
-                navigator.clipboard?.writeText(url.toString());
-                btnCopyLink.innerText = "Link Copied!";
-                setTimeout(() => { btnCopyLink.innerText = "Copy Invite Link"; }, 1400);
+                if (typeof window.copyTextToClipboardSafe === "function") {
+                    window.copyTextToClipboardSafe(url.toString(), btnCopyLink, "Copy Invite Link");
+                }
             });
         }
 
@@ -1477,64 +2005,107 @@ const PvpNetwork = (function() {
             });
         }
 
+        const pvpFormatSelect = document.getElementById("pvp-match-format-select");
         const pvpMapModeSelect = document.getElementById("pvp-map-mode-select");
         const pvpSeedInput = document.getElementById("pvp-seed-input");
         const pvpCustomBox = document.getElementById("pvp-custom-map-box");
-        const renderPvpCustomPreview = (spec) => {
-            if (typeof window.drawCustomMapPreview !== "function") return;
-            const canvas = document.getElementById("pvp-custom-map-preview");
-            if (canvas) window.drawCustomMapPreview(canvas, spec || readPvpCustomMapInputs());
-        };
-        const writePvpCustomMapInputs = (spec) => {
-            const wEl = document.getElementById("pvp-custom-w");
-            const hEl = document.getElementById("pvp-custom-h");
-            const kxEl = document.getElementById("pvp-custom-kx");
-            const kzEl = document.getElementById("pvp-custom-kz");
-            const blueLbl = document.getElementById("pvp-custom-blue-label");
-            if (wEl) wEl.value = spec.width;
-            if (hEl) hEl.value = spec.height;
-            if (kxEl) kxEl.value = spec.redKeepX;
-            if (kzEl) kzEl.value = spec.redKeepZ;
-            if (blueLbl) blueLbl.innerText = `Blue: (${spec.redKeepX === 0 ? 0 : -spec.redKeepX}, ${spec.redKeepZ === 0 ? 0 : -spec.redKeepZ})`;
-        };
+
         const syncPvpSeedFromCustom = () => {
+            const is2v2 = (_getMatchFormat() === "2v2");
             const spec = readPvpCustomMapInputs();
-            writePvpCustomMapInputs(spec);
+            _writePvpCustomMapInputs(spec);
             if (pvpSeedInput && typeof parseMapCode === "function" && typeof formatMapCode === "function") {
                 const parsed = parseMapCode(pvpSeedInput.value, "custom", spec);
-                pvpSeedInput.value = formatMapCode("custom", parsed.seed, spec);
+                pvpSeedInput.value = formatMapCode("custom", parsed.seed, spec, is2v2);
             }
-            renderPvpCustomPreview(spec);
+            _renderPvpCustomPreview(spec);
             broadcastLobbyConfig();
         };
+
+        if (pvpFormatSelect) {
+            pvpFormatSelect.addEventListener("change", () => {
+                _syncPvpFormatUI();
+                const is2v2 = (_getMatchFormat() === "2v2");
+                const mode = pvpMapModeSelect ? pvpMapModeSelect.value : "standard";
+                const spec = readPvpCustomMapInputs();
+                _writePvpCustomMapInputs(spec);
+                if (pvpSeedInput && typeof parseMapCode === "function" && typeof formatMapCode === "function") {
+                    const parsed = parseMapCode(pvpSeedInput.value, mode, spec);
+                    pvpSeedInput.value = formatMapCode(mode, parsed.seed, spec, is2v2);
+                }
+                if (mode === "custom") _renderPvpCustomPreview(spec);
+                broadcastLobbyConfig();
+            });
+        }
+
+        const pvpSlotIds = ["pvp-slot-red", "pvp-slot-orange", "pvp-slot-blue", "pvp-slot-purple"];
+        pvpSlotIds.forEach(id => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener("change", () => {
+                const v = el.value;
+                if (v === "host" || PVP_GUEST_KEYS.includes(v)) {
+                    pvpSlotIds.forEach(otherId => {
+                        if (otherId !== id) {
+                            const oEl = document.getElementById(otherId);
+                            if (oEl && oEl.value === v) oEl.value = "medium";
+                        }
+                    });
+                }
+                broadcastLobbyConfig();
+            });
+        });
+
         if (pvpMapModeSelect) {
             pvpMapModeSelect.addEventListener("change", (e) => {
                 const mode = e.target.value;
+                const is2v2 = (_getMatchFormat() === "2v2");
                 if (pvpCustomBox) pvpCustomBox.style.display = mode === "custom" ? "block" : "none";
                 const spec = readPvpCustomMapInputs();
                 if (pvpSeedInput && typeof parseMapCode === "function" && typeof formatMapCode === "function") {
                     const parsed = parseMapCode(pvpSeedInput.value, mode, spec);
-                    if (parsed.isCustom) pvpSeedInput.value = formatMapCode(mode, parsed.seed, spec);
+                    if (parsed.isCustom) pvpSeedInput.value = formatMapCode(mode, parsed.seed, spec, is2v2);
                 }
-                if (mode === "custom") renderPvpCustomPreview(spec);
+                if (mode === "custom") _renderPvpCustomPreview(spec);
                 broadcastLobbyConfig();
             });
         }
-        ["pvp-custom-w", "pvp-custom-h", "pvp-custom-kx", "pvp-custom-kz"].forEach(id => {
+        ["pvp-custom-w", "pvp-custom-h", "pvp-custom-kx", "pvp-custom-kz", "pvp-custom-ox", "pvp-custom-oz"].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.addEventListener("change", syncPvpSeedFromCustom);
+        });
+        document.getElementById("btn-pvp-place-red")?.addEventListener("click", () => {
+            _pvpCustomPlacementSlot = "red";
+            const spec = readPvpCustomMapInputs();
+            _writePvpCustomMapInputs(spec);
+            _renderPvpCustomPreview(spec);
+        });
+        document.getElementById("btn-pvp-place-orange")?.addEventListener("click", () => {
+            _pvpCustomPlacementSlot = "orange";
+            const spec = readPvpCustomMapInputs();
+            _writePvpCustomMapInputs(spec);
+            _renderPvpCustomPreview(spec);
         });
         const btnPvpCenterKeeps = document.getElementById("btn-pvp-custom-center-keeps");
         if (btnPvpCenterKeeps) {
             btnPvpCenterKeeps.addEventListener("click", () => {
                 const wEl = document.getElementById("pvp-custom-w");
                 const hEl = document.getElementById("pvp-custom-h");
-                const raw = {
-                    width: wEl ? parseInt(wEl.value, 10) : 300,
-                    height: hEl ? parseInt(hEl.value, 10) : 300
-                };
+                const W = wEl ? (parseInt(wEl.value, 10) || 300) : 300;
+                const H = hEl ? (parseInt(hEl.value, 10) || 300) : 300;
+                const is2v2 = (_getMatchFormat() === "2v2");
+                let raw;
+                if (is2v2) {
+                    const maxAbsX = Math.max(0, (W / 2) - 24);
+                    const maxAbsZ = Math.max(0, (H / 2) - 24);
+                    const rx = -Math.min(maxAbsX, Math.round(W * 0.28));
+                    const rz = -Math.min(maxAbsZ, Math.round(H * 0.22));
+                    raw = { width: W, height: H, redKeepX: rx, redKeepZ: rz, orangeKeepX: rx, orangeKeepZ: -rz, hasSecondSlot: true };
+                } else {
+                    raw = { width: W, height: H };
+                }
                 const spec = (typeof sanitizeCustomMapSpec === "function") ? sanitizeCustomMapSpec(raw) : raw;
-                writePvpCustomMapInputs(spec);
+                _writePvpCustomMapInputs(spec);
                 syncPvpSeedFromCustom();
             });
         }
@@ -1550,17 +2121,33 @@ const PvpNetwork = (function() {
                 const py = (e.clientY - rect.top) * (canvas.height / (rect.height || canvas.height));
                 const wx = Math.round((px - pr.ox) / pr.scale - pr.W / 2);
                 const wz = Math.round((py - pr.oy) / pr.scale - pr.H / 2);
-                const raw = { width: pr.W, height: pr.H, redKeepX: wx, redKeepZ: wz };
+                const is2v2 = (_getMatchFormat() === "2v2");
+                const cur = readPvpCustomMapInputs();
+                const raw = (is2v2 && _pvpCustomPlacementSlot === "orange")
+                    ? { width: pr.W, height: pr.H, redKeepX: cur.redKeepX, redKeepZ: cur.redKeepZ, orangeKeepX: wx, orangeKeepZ: wz, hasSecondSlot: true }
+                    : { width: pr.W, height: pr.H, redKeepX: wx, redKeepZ: wz, orangeKeepX: is2v2 ? cur.orangeKeepX : undefined, orangeKeepZ: is2v2 ? cur.orangeKeepZ : undefined, hasSecondSlot: is2v2 };
                 const spec = (typeof sanitizeCustomMapSpec === "function") ? sanitizeCustomMapSpec(raw) : raw;
-                writePvpCustomMapInputs(spec);
+                _writePvpCustomMapInputs(spec);
                 if (pvpSeedInput && typeof parseMapCode === "function" && typeof formatMapCode === "function") {
                     const parsed = parseMapCode(pvpSeedInput.value, "custom", spec);
-                    pvpSeedInput.value = formatMapCode("custom", parsed.seed, spec);
+                    pvpSeedInput.value = formatMapCode("custom", parsed.seed, spec, is2v2);
                 }
-                renderPvpCustomPreview(spec);
+                _renderPvpCustomPreview(spec);
                 if (shouldBroadcast) broadcastLobbyConfig();
             };
             canvas.addEventListener("mousedown", (e) => {
+                const pr = canvas._previewRect;
+                const is2v2 = (_getMatchFormat() === "2v2");
+                if (pr && is2v2 && pr.redPx && pr.orangePx) {
+                    const rect = canvas.getBoundingClientRect();
+                    const px = (e.clientX - rect.left) * (canvas.width / (rect.width || canvas.width));
+                    const py = (e.clientY - rect.top) * (canvas.height / (rect.height || canvas.height));
+                    const dRed = Math.hypot(px - pr.redPx.x, py - pr.redPx.y);
+                    const dOrg = Math.hypot(px - pr.orangePx.x, py - pr.orangePx.y);
+                    if (dRed <= 12 || dOrg <= 12) {
+                        _pvpCustomPlacementSlot = dOrg < dRed ? "orange" : "red";
+                    }
+                }
                 dragging = true;
                 pickAtEvent(e, false);
             });
@@ -1581,9 +2168,13 @@ const PvpNetwork = (function() {
                         pvpMapModeSelect.value = parsed.mode;
                         if (pvpCustomBox) pvpCustomBox.style.display = parsed.mode === "custom" ? "block" : "none";
                     }
+                    if (parsed.is2v2 && pvpFormatSelect && pvpFormatSelect.value !== "2v2") {
+                        pvpFormatSelect.value = "2v2";
+                        _syncPvpFormatUI();
+                    }
                     if (parsed.customSpec) {
-                        writePvpCustomMapInputs(parsed.customSpec);
-                        renderPvpCustomPreview(parsed.customSpec);
+                        _writePvpCustomMapInputs(parsed.customSpec);
+                        _renderPvpCustomPreview(parsed.customSpec);
                     }
                 }
                 broadcastLobbyConfig();
@@ -1595,8 +2186,9 @@ const PvpNetwork = (function() {
                 const mode = pvpMapModeSelect ? pvpMapModeSelect.value : "standard";
                 const raw = pvpSeedInput ? pvpSeedInput.value : "";
                 const spec = readPvpCustomMapInputs();
+                const is2v2 = (_getMatchFormat() === "2v2");
                 const parsed = typeof parseMapCode === "function" ? parseMapCode(raw, mode, spec) : { mode: mode, seed: raw || GameRNG.getSeed(), customSpec: spec };
-                const code = typeof formatMapCode === "function" ? formatMapCode(parsed.mode, parsed.seed, parsed.customSpec || spec) : parsed.seed;
+                const code = typeof formatMapCode === "function" ? formatMapCode(parsed.mode, parsed.seed, parsed.customSpec || spec, is2v2) : parsed.seed;
                 if (typeof window.copyTextToClipboardSafe === "function") {
                     window.copyTextToClipboardSafe(code, btnPvpCopySeed, "Copy");
                 }
@@ -1608,8 +2200,9 @@ const PvpNetwork = (function() {
                 const mode = pvpMapModeSelect ? pvpMapModeSelect.value : "standard";
                 const newSeed = GameRNG.generateRandomSeed();
                 const spec = readPvpCustomMapInputs();
+                const is2v2 = (_getMatchFormat() === "2v2");
                 if (pvpSeedInput) {
-                    pvpSeedInput.value = typeof formatMapCode === "function" ? formatMapCode(mode, newSeed, spec) : newSeed;
+                    pvpSeedInput.value = typeof formatMapCode === "function" ? formatMapCode(mode, newSeed, spec, is2v2) : newSeed;
                 }
                 broadcastLobbyConfig();
             });
@@ -1649,10 +2242,8 @@ const PvpNetwork = (function() {
         if (btnCopyOffer) {
             btnCopyOffer.addEventListener("click", () => {
                 const el = document.getElementById("pvp-manual-host-offer");
-                if (el && el.value) {
-                    navigator.clipboard?.writeText(el.value);
-                    btnCopyOffer.innerText = "Copied!";
-                    setTimeout(() => { btnCopyOffer.innerText = "Copy Invite"; }, 1400);
+                if (el && el.value && typeof window.copyTextToClipboardSafe === "function") {
+                    window.copyTextToClipboardSafe(el.value, btnCopyOffer, "Copy Invite");
                 }
             });
         }
@@ -1677,10 +2268,8 @@ const PvpNetwork = (function() {
         if (btnCopyAnswer) {
             btnCopyAnswer.addEventListener("click", () => {
                 const el = document.getElementById("pvp-manual-guest-answer");
-                if (el && el.value) {
-                    navigator.clipboard?.writeText(el.value);
-                    btnCopyAnswer.innerText = "Copied!";
-                    setTimeout(() => { btnCopyAnswer.innerText = "Copy Reply"; }, 1400);
+                if (el && el.value && typeof window.copyTextToClipboardSafe === "function") {
+                    window.copyTextToClipboardSafe(el.value, btnCopyAnswer, "Copy Reply");
                 }
             });
         }
@@ -1706,8 +2295,9 @@ const PvpNetwork = (function() {
         closeLobby: closeLobby,
         disconnect: disconnect,
         sendPacket: sendPacket,
-        isConnected: function() { return connected; },
-        getPingMs: function() { return pingMs; }
+        isConnected: isAnyConnected,
+        getPingMs: getEffectivePingMs,
+        getConnectedGuestKeys: getConnectedGuestKeys
     };
 })();
 

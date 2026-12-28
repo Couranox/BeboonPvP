@@ -159,7 +159,7 @@ function buildWagonMesh(hasCargo, faction, unit = null) {
     group.name = "movingWagon";
     if (unit) setMeshUserDataRef(group, "entity", unit);
     setMeshUserDataRef(group, "_animRefs", {});
-    const teamColor = faction === "red" ? 0xd32f2f : 0x1976d2;
+    const teamColor = getFactionColorHex(faction);
     // Wagon
     const wagonGeo = getSharedGeo('BoxGeometry', 2.0, 0.8, 1.2);
     const wagon = new THREE.Mesh(wagonGeo, getSharedMaterial(0x8d6e63));
@@ -377,12 +377,12 @@ function _getSharedWorkshopSignMaterial(typeKey, iconKey) {
 
 const _doppelsoldnerBodyMaterials = {};
 function _getSharedDoppelsoldnerMaterial(faction) {
-    const key = faction === "red" ? "red" : "blue";
+    const key = normalizeFaction(faction);
     if (_doppelsoldnerBodyMaterials[key]) return _doppelsoldnerBodyMaterials[key];
     const bodyCanvas = document.createElement("canvas");
     bodyCanvas.width = 64; bodyCanvas.height = 64;
     const bctx = bodyCanvas.getContext("2d");
-    const teamHex = key === "red" ? "#d32f2f" : "#1976d2";
+    const teamHex = getFactionCssHex(key);
     bctx.fillStyle = "#ffd700";
     bctx.fillRect(0, 0, 64, 64);
     bctx.fillStyle = teamHex;
@@ -404,7 +404,7 @@ function buildEntityMesh(entity) {
         group.add(hitBox);
         return group;
     }
-    const teamColor = entity.faction === "red" ? 0xd32f2f : 0x1976d2;
+    const teamColor = getFactionColorHex(entity.faction);
     if (entity.type === "keep") {
         if (!_mergedMeshGeoCache["keep_static"]) {
             const doorArchMat = new THREE.Matrix4()
@@ -1184,7 +1184,7 @@ function buildEntityMesh(entity) {
         let shirtColor = 0x222222;
         let hatColor = 0xffffff;
         if (entity.isDisguised) {
-            if (entity.faction === localFaction) shirtColor = 0x800080; // Purple for local player
+            if (areAllies(entity.faction, localFaction)) shirtColor = 0x800080; // Purple for own/ally player
             else shirtColor = 0xffffff; // Disguised for enemy
         }
         const bodyMat = new THREE.MeshStandardMaterial({ color: shirtColor });
@@ -1330,7 +1330,7 @@ function buildEntityMesh(entity) {
         const hat = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.22, 0.22, 0.1, 8), getSharedMaterial(0xffd700 ));
         hat.position.y = 1.25;
         group.add(hat);
-        const feather = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.04, 0.3, 0.04), getSharedMaterial(entity.faction === "red" ? 0xd32f2f : 0x1976d2 ));
+        const feather = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.04, 0.3, 0.04), getSharedMaterial(getFactionColorHex(entity.faction)));
         feather.position.set(0.15, 1.3, 0.1);
         feather.rotation.z = -Math.PI/6;
         feather.rotation.x = Math.PI/6;
@@ -1655,7 +1655,7 @@ function buildEntityMesh(entity) {
     } else if (entity.type === "siege_tower") {
         const stKey = `siege_tower_${entity.faction}`;
         if (!_mergedMeshGeoCache[stKey]) {
-            const bannerColor = entity.faction === "red" ? 0xb71c1c : 0x1565c0;
+            const bannerColor = getFactionBannerColorHex(entity.faction);
             const stParts = [
                 { geometry: getSharedGeo('BoxGeometry', 1.8, 0.25, 2.2), position: [0, 0.4, 0], color: 0x4e342e },
                 { geometry: getSharedGeo('BoxGeometry', 1.6, 0.12, 1.8), position: [0, 2.4, 0], color: 0x5d4037 },

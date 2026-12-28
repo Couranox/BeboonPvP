@@ -113,7 +113,7 @@ function handleCombat(deltaTime, combatants) {
             const cellX = Math.max(0, Math.min(SPATIAL_WIDTH - 1, Math.floor((unit.x + MAP_HALF_W) / SPATIAL_CELL_SIZE)));
             const cellZ = Math.max(0, Math.min(SPATIAL_HEIGHT - 1, Math.floor((unit.z + MAP_HALF_H) / SPATIAL_CELL_SIZE)));
             let bestDistSq = Infinity;
-            const enemyFactionMask = (unit.faction === "red") ? 6 : ((unit.faction === "blue") ? 5 : 7);
+            const enemyFactionMask = getEnemyFactionMask(unit.faction);
             const scanRanged = (wStats.type === "bow" || wStats.type === "crossbow" || wStats.type === "catapult");
             const unitIsCatapultLike = (unit.weapon === "Catapult" || unit.weapon === "Trebuchet" || unit.weapon === "Mangonel");
             const unitIsRam = (unit.weapon === "Ram");
@@ -134,7 +134,7 @@ function handleCombat(deltaTime, combatants) {
                         const cellEnts = gridArr[cIdx];
                         for (let k = 0; k < cellEnts.length; k++) {
                             const enemy = cellEnts[k];
-                            if (enemy.faction !== unit.faction && enemy.faction !== "neutral" && !_RESOURCE_NODE_TYPES.has(enemy.type) && enemy.state !== "dead" && !(enemy.weapon === "Spy" && enemy.isDisguised)) {
+                            if (areEnemies(enemy.faction, unit.faction) && !_RESOURCE_NODE_TYPES.has(enemy.type) && enemy.state !== "dead" && !(enemy.weapon === "Spy" && enemy.isDisguised)) {
                                 if (unitIsCatapultLike) {
                                     if (_UNIT_ACTOR_TYPES.has(enemy.type) && !isExplicitFightMoving) continue;
                                 }
@@ -272,7 +272,7 @@ function handleCombat(deltaTime, combatants) {
             }
             if (unit.cooldownTimer <= 0 && stanceReady) {
                 unit.cooldownTimer = wStats.cd;
-                if (unit.faction === "blue" && gameDifficulty !== "test" && gameDifficulty !== "pvp") {
+                if (isBotFaction(unit.faction) && getBotDifficulty(unit.faction) !== "test") {
                     if (unit.weapon === "Spear" || unit.weapon === "Pike" || unit.weapon === "Halberd") {
                         unit.kiteTimer = 1.0 + GameRNG.sim.next();
                     } else if (unit.weapon === "Longbow" && dist <= 25.0) {
@@ -319,7 +319,7 @@ function handleCombat(deltaTime, combatants) {
                     if (unit.weapon === "Doppelsoldner") {
                         const hits = getEntitiesInSplashRadius(unit.x, unit.z, 2.0, unit.y, 1.8);
                         hits.forEach(hit => {
-                            if (hit.ent !== target && hit.ent.faction !== unit.faction && hit.ent.state !== "dead" && !_RESOURCE_NODE_TYPES.has(hit.ent.type)) {
+                            if (hit.ent !== target && areEnemies(hit.ent.faction, unit.faction) && hit.ent.state !== "dead" && !_RESOURCE_NODE_TYPES.has(hit.ent.type)) {
                                 if (hasMeleeLineOfSight(unit, hit.ent)) {
                                     dealDamage(unit, hit.ent, 17);
                                     spawnSlashEffect(hit.ent.x, hit.ent.y + hit.ent.height * 0.5, hit.ent.z);
@@ -654,7 +654,7 @@ function updateProjectiles(deltaTime, activeShields) {
             if (!crashed && activeShields) {
                 for (let j = 0; j < activeShields.length; j++) {
                     const s = activeShields[j];
-                    if (s.faction !== p.attacker.faction && s.state !== "dead") {
+                    if (areEnemies(s.faction, p.attacker.faction) && s.state !== "dead") {
                         const distSq = (s.x - p.x)**2 + (s.z - p.z)**2;
                         const effectiveRadius = s.type === "siege_shield" ? 1.0 : s.radius; // 2 diameter
                         if (distSq <= effectiveRadius**2) {
@@ -756,7 +756,7 @@ function updateProjectiles(deltaTime, activeShields) {
                         const hits = getEntitiesInSplashRadius(p.x, p.z, hitboxRadius, p.y, 1.5);
                         for (let j = 0; j < hits.length; j++) {
                             const ent = hits[j].ent;
-                            if (ent !== p.attacker && ent.faction && ent.faction !== p.attacker.faction) {
+                            if (ent !== p.attacker && areEnemies(ent.faction, p.attacker.faction)) {
                                 hitEntity = ent;
                                 break;
                             }

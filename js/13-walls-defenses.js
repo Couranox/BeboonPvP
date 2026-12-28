@@ -869,7 +869,7 @@ window.toggleGatehouse = function(id, mode, faction) {
                     if (mode === "OPEN") shouldBeOpen = true;
                     else if (mode === "CLOSED") shouldBeOpen = false;
                     else if (mode === "AUTO") {
-                        const enemyNear = entities.some(en => en.faction !== g.faction && en.state !== "dead" && Math.hypot(en.x - g.x, en.z - g.z) <= 7);
+                        const enemyNear = entities.some(en => areEnemies(en.faction, g.faction) && en.state !== "dead" && Math.hypot(en.x - g.x, en.z - g.z) <= 7);
                         shouldBeOpen = !enemyNear;
                     }
                 }
@@ -961,9 +961,9 @@ function updateDefenses(deltaTime) {
                     const unit = hit.ent;
                     if ((unit.type === "peasant" || unit.type === "soldier" || unit.type === "king") && unit.state !== "dead") {
                         if (isUnitInOrOnGate(unit, e)) {
-                            if (unit.faction === e.faction) {
+                            if (areAllies(unit.faction, e.faction)) {
                                 allyOnGate = true;
-                            } else if (unit.faction && unit.faction !== "neutral") {
+                            } else if (areEnemies(unit.faction, e.faction)) {
                                 if (!(unit.weapon === "Spy" && unit.isDisguised)) {
                                     enemyOnGate = true;
                                 }
@@ -1009,7 +1009,7 @@ function updateDefenses(deltaTime) {
                     const checkRadius = e.isOpen ? 7 : 10;
                     const enemyNear = getEntitiesInSplashRadius(e.x, e.z, checkRadius).some(hit => {
                         const en = hit.ent;
-                        return (en.type === "peasant" || en.type === "soldier" || en.type === "king") && en.faction && en.faction !== e.faction && en.state !== "dead" && !(en.weapon === "Spy" && en.isDisguised);
+                        return (en.type === "peasant" || en.type === "soldier" || en.type === "king") && areEnemies(en.faction, e.faction) && en.state !== "dead" && !(en.weapon === "Spy" && en.isDisguised);
                     });
                     let desiredOpen = !enemyNear;
                     if (desiredOpen !== e.isOpen) {

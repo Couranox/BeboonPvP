@@ -8,6 +8,12 @@ const MAP_MODES = {
         height: 300,
         redKeep: { x: -80, z: -40 },
         blueKeep: { x: 80, z: 40 },
+        keeps2v2: {
+            red: { x: -80, z: -65 },
+            orange: { x: -80, z: 65 },
+            blue: { x: 80, z: 65 },
+            purple: { x: 80, z: -65 }
+        },
         mountainSpanX: 220,
         mountainSpanZ: 220,
         mountainMinR: 15,
@@ -33,6 +39,12 @@ const MAP_MODES = {
         height: 100,
         redKeep: { x: -200, z: 0 },
         blueKeep: { x: 200, z: 0 },
+        keeps2v2: {
+            red: { x: -210, z: 0 },
+            orange: { x: -145, z: 0 },
+            blue: { x: 210, z: 0 },
+            purple: { x: 145, z: 0 }
+        },
         mountainSpanX: 340,
         mountainSpanZ: 76,
         mountainMinR: 10,
@@ -69,6 +81,12 @@ function buildCustomMapConfig(spec) {
         height: H,
         redKeep: { x: s.redKeepX, z: s.redKeepZ },
         blueKeep: { x: s.redKeepX === 0 ? 0 : -s.redKeepX, z: s.redKeepZ === 0 ? 0 : -s.redKeepZ },
+        keeps2v2: {
+            red: { x: s.redKeepX, z: s.redKeepZ },
+            orange: { x: s.orangeKeepX, z: s.orangeKeepZ },
+            blue: { x: s.redKeepX === 0 ? 0 : -s.redKeepX, z: s.redKeepZ === 0 ? 0 : -s.redKeepZ },
+            purple: { x: s.orangeKeepX === 0 ? 0 : -s.orangeKeepX, z: s.orangeKeepZ === 0 ? 0 : -s.orangeKeepZ }
+        },
         mountainSpanX: Math.max(20, W - Math.min(120, Math.round(W * 0.28))),
         mountainSpanZ: Math.max(20, H - Math.min(120, Math.round(H * 0.28))),
         mountainMinR: Math.max(8, Math.min(15, Math.round(minDim * 0.10))),
@@ -120,6 +138,28 @@ function getMapModeConfig(modeId) {
     return MAP_MODES[key] || MAP_MODES.standard;
 }
 window.getMapModeConfig = getMapModeConfig;
+
+function getMapKeepCoords(modeId, is2v2) {
+    const cfg = getMapModeConfig(modeId);
+    const want2v2 = (is2v2 !== undefined)
+        ? Boolean(is2v2)
+        : Boolean((typeof window !== "undefined" && window.__mapPreviewIs2v2) || (typeof window !== "undefined" && window.matchConfig && window.matchConfig.mode === "2v2"));
+    if (want2v2 && cfg.keeps2v2) {
+        return cfg.keeps2v2;
+    }
+    return { red: cfg.redKeep, blue: cfg.blueKeep };
+}
+window.getMapKeepCoords = getMapKeepCoords;
+
+function getActiveKeepCoordList(modeId, is2v2) {
+    const map = getMapKeepCoords(modeId, is2v2);
+    const list = [];
+    for (const fac in map) {
+        if (map[fac]) list.push({ faction: fac, x: map[fac].x, z: map[fac].z });
+    }
+    return list;
+}
+window.getActiveKeepCoordList = getActiveKeepCoordList;
 
 // --- SPATIAL HASH GRIDS ---
 let unitGrid = [];
@@ -240,7 +280,7 @@ function rebuildBuildingGrid() {
             // Buildings can span multiple cells. Add them to all cells they intersect.
             const hw = (e.dimX !== undefined ? e.dimX : (e.radius ? e.radius * 2 : 1)) / 2;
             const hd = (e.dimZ !== undefined ? e.dimZ : (e.radius ? e.radius * 2 : 1)) / 2;
-            const fBit = e.faction === "red" ? 1 : (e.faction === "blue" ? 2 : (e.faction && e.faction !== "neutral" ? 4 : 0));
+            const fBit = (typeof getFactionBit === "function") ? getFactionBit(e.faction) : (e.faction === "red" ? 1 : (e.faction === "blue" ? 2 : 0));
             const minCellX = Math.max(0, Math.floor((e.x - hw - 1.0 + MAP_HALF_W) / SPATIAL_CELL_SIZE));
             const maxCellX = Math.min(SPATIAL_WIDTH - 1, Math.floor((e.x + hw + 1.0 + MAP_HALF_W) / SPATIAL_CELL_SIZE));
             const minCellZ = Math.max(0, Math.floor((e.z - hd - 1.0 + MAP_HALF_H) / SPATIAL_CELL_SIZE));
@@ -420,16 +460,214 @@ function resetPerformanceCaches() {
         if (window.__gameStateCache.econBuildings) window.__gameStateCache.econBuildings.length = 0;
         if (window.__gameStateCache.loadhouses) window.__gameStateCache.loadhouses.length = 0;
         if (window.__gameStateCache.healthbarBuildings) window.__gameStateCache.healthbarBuildings.length = 0;
-        if (window.__gameStateCache.dropoffs) { window.__gameStateCache.dropoffs.red.length = 0; window.__gameStateCache.dropoffs.blue.length = 0; }
-        if (window.__gameStateCache.militaryDropoffs) { window.__gameStateCache.militaryDropoffs.red.length = 0; window.__gameStateCache.militaryDropoffs.blue.length = 0; }
-        if (window.__gameStateCache.allBarracks) { window.__gameStateCache.allBarracks.red.length = 0; window.__gameStateCache.allBarracks.blue.length = 0; }
-        if (window.__gameStateCache.markedForRepair) { window.__gameStateCache.markedForRepair.red.length = 0; window.__gameStateCache.markedForRepair.blue.length = 0; }
+        for (let fi = 0; fi < ALL_FACTIONS.length; fi++) {
+            const fac = ALL_FACTIONS[fi];
+            if (window.__gameStateCache.keeps) window.__gameStateCache.keeps[fac] = null;
+            if (window.__gameStateCache.houses && window.__gameStateCache.houses[fac]) window.__gameStateCache.houses[fac].length = 0;
+            if (window.__gameStateCache.barracks && window.__gameStateCache.barracks[fac]) window.__gameStateCache.barracks[fac].length = 0;
+            if (window.__gameStateCache.dropoffs && window.__gameStateCache.dropoffs[fac]) window.__gameStateCache.dropoffs[fac].length = 0;
+            if (window.__gameStateCache.militaryDropoffs && window.__gameStateCache.militaryDropoffs[fac]) window.__gameStateCache.militaryDropoffs[fac].length = 0;
+            if (window.__gameStateCache.allBarracks && window.__gameStateCache.allBarracks[fac]) window.__gameStateCache.allBarracks[fac].length = 0;
+            if (window.__gameStateCache.markedForRepair && window.__gameStateCache.markedForRepair[fac]) window.__gameStateCache.markedForRepair[fac].length = 0;
+        }
     }
 }
 window.resetPerformanceCaches = resetPerformanceCaches;
+
+// --- 4-FACTION REGISTRY, TEAMS & MATCH CONFIGURATION ---
+const ALL_FACTIONS = ["red", "orange", "blue", "purple"];
+window.ALL_FACTIONS = ALL_FACTIONS;
+
+const FACTION_META = {
+    red:    { id: "red",    name: "Red",    team: 1, colorHex: 0xd32f2f, bannerHex: 0xb71c1c, cssHex: "#d32f2f", minimapBuildingHex: "#aa4444", minimapUnitHex: "#ff4444", bit: 1, shaderId: 1 },
+    orange: { id: "orange", name: "Orange", team: 1, colorHex: 0xf57c00, bannerHex: 0xe65100, cssHex: "#f57c00", minimapBuildingHex: "#c66900", minimapUnitHex: "#ff9800", bit: 4, shaderId: 3 },
+    blue:   { id: "blue",   name: "Blue",   team: 2, colorHex: 0x1976d2, bannerHex: 0x1565c0, cssHex: "#1976d2", minimapBuildingHex: "#4444aa", minimapUnitHex: "#4444ff", bit: 2, shaderId: 2 },
+    purple: { id: "purple", name: "Purple", team: 2, colorHex: 0x7b1fa2, bannerHex: 0x4a148c, cssHex: "#7b1fa2", minimapBuildingHex: "#7b3fa2", minimapUnitHex: "#ba68c8", bit: 8, shaderId: 4 }
+};
+window.FACTION_META = FACTION_META;
+
+function isValidFaction(f) {
+    return Boolean(f && FACTION_META[f]);
+}
+function normalizeFaction(f) {
+    return (f && FACTION_META[f]) ? f : "red";
+}
+function getFactionMeta(f) {
+    return FACTION_META[normalizeFaction(f)];
+}
+function getFactionName(f) {
+    return (f && FACTION_META[f]) ? FACTION_META[f].name : String(f || "Neutral");
+}
+function getFactionColorHex(f) {
+    return (f && FACTION_META[f]) ? FACTION_META[f].colorHex : 0x757575;
+}
+function getFactionBannerColorHex(f) {
+    return (f && FACTION_META[f]) ? FACTION_META[f].bannerHex : 0x616161;
+}
+function getFactionCssHex(f) {
+    return (f && FACTION_META[f]) ? FACTION_META[f].cssHex : "#757575";
+}
+function getFactionBit(f) {
+    return (f && FACTION_META[f]) ? FACTION_META[f].bit : 0;
+}
+function getFactionShaderId(f) {
+    return (f && FACTION_META[f]) ? FACTION_META[f].shaderId : 0;
+}
+
+window.matchConfig = {
+    mode: "1v1",
+    slots: {
+        red:    { faction: "red",    team: 1, controller: "human", botDifficulty: null,   eliminated: false },
+        orange: { faction: "orange", team: 1, controller: "empty", botDifficulty: null,   eliminated: false },
+        blue:   { faction: "blue",   team: 2, controller: "bot",   botDifficulty: "easy", eliminated: false },
+        purple: { faction: "purple", team: 2, controller: "empty", botDifficulty: null,   eliminated: false }
+    }
+};
+window.__mapPreviewIs2v2 = false;
+window.__botCastleSpawnTiles = {};
+
+function getFactionTeam(f) {
+    if (!f || f === "neutral" || !FACTION_META[f]) return 0;
+    const slot = window.matchConfig && window.matchConfig.slots && window.matchConfig.slots[f];
+    return (slot && slot.team) ? slot.team : FACTION_META[f].team;
+}
+function areAllies(f1, f2) {
+    if (!f1 || !f2 || f1 === "neutral" || f2 === "neutral") return false;
+    const t1 = getFactionTeam(f1);
+    return t1 > 0 && t1 === getFactionTeam(f2);
+}
+function areEnemies(f1, f2) {
+    if (!f1 || !f2 || f1 === "neutral" || f2 === "neutral") return false;
+    const t1 = getFactionTeam(f1);
+    const t2 = getFactionTeam(f2);
+    return t1 > 0 && t2 > 0 && t1 !== t2;
+}
+function getEnemyFactionMask(f) {
+    if (!f || f === "neutral" || !FACTION_META[f]) return 15;
+    let mask = 0;
+    for (let i = 0; i < ALL_FACTIONS.length; i++) {
+        const other = ALL_FACTIONS[i];
+        if (areEnemies(f, other)) mask |= FACTION_META[other].bit;
+    }
+    return mask;
+}
+function getActiveFactions() {
+    const slots = window.matchConfig && window.matchConfig.slots;
+    if (!slots) return ["red", "blue"];
+    const out = [];
+    for (let i = 0; i < ALL_FACTIONS.length; i++) {
+        const f = ALL_FACTIONS[i];
+        if (slots[f] && slots[f].controller !== "empty") out.push(f);
+    }
+    return out;
+}
+function getAliveFactions() {
+    const slots = window.matchConfig && window.matchConfig.slots;
+    if (!slots) return ["red", "blue"];
+    const out = [];
+    for (let i = 0; i < ALL_FACTIONS.length; i++) {
+        const f = ALL_FACTIONS[i];
+        if (slots[f] && slots[f].controller !== "empty" && !slots[f].eliminated) out.push(f);
+    }
+    return out;
+}
+function isFactionActive(f) {
+    const slot = window.matchConfig && window.matchConfig.slots && window.matchConfig.slots[f];
+    return Boolean(slot && slot.controller !== "empty");
+}
+function isFactionEliminated(f) {
+    const slot = window.matchConfig && window.matchConfig.slots && window.matchConfig.slots[f];
+    return Boolean(!slot || slot.controller === "empty" || slot.eliminated);
+}
+function isBotFaction(f) {
+    const slot = window.matchConfig && window.matchConfig.slots && window.matchConfig.slots[f];
+    return Boolean(slot && slot.controller === "bot");
+}
+function getBotDifficulty(f) {
+    const slot = window.matchConfig && window.matchConfig.slots && window.matchConfig.slots[f];
+    return (slot && slot.controller === "bot") ? (slot.botDifficulty || "easy") : null;
+}
+function hasAnyWaveBots() {
+    const alive = getAliveFactions();
+    for (let i = 0; i < alive.length; i++) {
+        const f = alive[i];
+        if (isBotFaction(f) && getBotDifficulty(f) !== "test") return true;
+    }
+    return false;
+}
+function configureMatch1v1(diff) {
+    const d = diff || "easy";
+    const blueIsHuman = (d === "pvp");
+    window.matchConfig = {
+        mode: "1v1",
+        slots: {
+            red:    { faction: "red",    team: 1, controller: "human", botDifficulty: null, eliminated: false },
+            orange: { faction: "orange", team: 1, controller: "empty", botDifficulty: null, eliminated: false },
+            blue:   { faction: "blue",   team: 2, controller: blueIsHuman ? "human" : "bot", botDifficulty: blueIsHuman ? null : d, eliminated: false },
+            purple: { faction: "purple", team: 2, controller: "empty", botDifficulty: null, eliminated: false }
+        }
+    };
+}
+function configureMatch2v2(slotSpecs) {
+    const slots = {};
+    for (let i = 0; i < ALL_FACTIONS.length; i++) {
+        const f = ALL_FACTIONS[i];
+        const spec = (slotSpecs && slotSpecs[f]) ? slotSpecs[f] : {};
+        const controller = spec.controller || "empty";
+        slots[f] = {
+            faction: f,
+            team: spec.team || FACTION_META[f].team,
+            controller: controller,
+            botDifficulty: controller === "bot" ? (spec.botDifficulty || "easy") : null,
+            eliminated: false
+        };
+    }
+    window.matchConfig = { mode: "2v2", slots: slots };
+}
+function getFactionKeep(fac) {
+    if (!fac) return null;
+    const gsc = window.__gameStateCache;
+    if (gsc) {
+        if (gsc.keeps && gsc.keeps[fac] !== undefined && gsc.keeps[fac] !== null) return gsc.keeps[fac];
+        if (fac === "red" && gsc.redKeep) return gsc.redKeep;
+        if (fac === "blue" && gsc.blueKeep) return gsc.blueKeep;
+    }
+    if (typeof entities !== "undefined") {
+        for (let i = 0; i < entities.length; i++) {
+            const e = entities[i];
+            if (e.type === "keep" && e.faction === fac && !e.isPlanned && e.state !== "dead") return e;
+        }
+    }
+    return null;
+}
+
+window.isValidFaction = isValidFaction;
+window.normalizeFaction = normalizeFaction;
+window.getFactionMeta = getFactionMeta;
+window.getFactionName = getFactionName;
+window.getFactionColorHex = getFactionColorHex;
+window.getFactionBannerColorHex = getFactionBannerColorHex;
+window.getFactionCssHex = getFactionCssHex;
+window.getFactionBit = getFactionBit;
+window.getFactionShaderId = getFactionShaderId;
+window.getFactionTeam = getFactionTeam;
+window.areAllies = areAllies;
+window.areEnemies = areEnemies;
+window.getEnemyFactionMask = getEnemyFactionMask;
+window.getActiveFactions = getActiveFactions;
+window.getAliveFactions = getAliveFactions;
+window.isFactionActive = isFactionActive;
+window.isFactionEliminated = isFactionEliminated;
+window.isBotFaction = isBotFaction;
+window.getBotDifficulty = getBotDifficulty;
+window.hasAnyWaveBots = hasAnyWaveBots;
+window.configureMatch1v1 = configureMatch1v1;
+window.configureMatch2v2 = configureMatch2v2;
+window.getFactionKeep = getFactionKeep;
+
 // Resource Deposits on Map
 const resourceDeposits = [];
-// Local Viewer Faction & Per-Faction Economy State ("red" vs "blue")
+// Local Viewer Faction & Per-Faction Economy State
 let localFaction = "red";
 window.localFaction = localFaction;
 
@@ -474,7 +712,9 @@ function createFactionState(preset) {
 
 const factionState = {
     red: createFactionState(),
-    blue: createFactionState()
+    orange: createFactionState(),
+    blue: createFactionState(),
+    purple: createFactionState()
 };
 window.factionState = factionState;
 
@@ -482,11 +722,18 @@ let resources = factionState.red.resources;
 let startingPool = factionState.red.startingPool;
 
 function isEconomyFaction(faction) {
+    if (!isValidFaction(faction)) return false;
+    if (typeof window !== "undefined" && window.matchConfig && window.matchConfig.slots && window.matchConfig.slots[faction]) {
+        const slot = window.matchConfig.slots[faction];
+        if (slot.controller === "human") return true;
+        if (typeof gameDifficulty !== "undefined" && gameDifficulty === "pvp" && window.matchConfig.mode === "1v1" && (faction === "red" || faction === "blue")) return true;
+        return false;
+    }
     return faction === "red" || (typeof gameDifficulty !== "undefined" && gameDifficulty === "pvp" && faction === "blue");
 }
 
 function getFactionState(faction) {
-    return factionState[faction === "blue" ? "blue" : "red"];
+    return factionState[normalizeFaction(faction)];
 }
 
 function getFactionResources(faction) {
@@ -623,14 +870,15 @@ function mergeStaticGeometries(parts) {
 window.mergeStaticGeometries = mergeStaticGeometries;
 
 function setLocalFaction(faction) {
-    localFaction = (faction === "blue") ? "blue" : "red";
+    localFaction = normalizeFaction(faction);
     syncLocalFactionAliases();
     if (typeof entities !== "undefined") {
-        const allyMat = _getSharedSelRingMat(true);
-        const enemyMat = _getSharedSelRingMat(false);
+        const ownMat = _getSharedSelRingMat("own");
+        const allyMat = _getSharedSelRingMat("ally");
+        const enemyMat = _getSharedSelRingMat("enemy");
         entities.forEach(ent => {
             if (ent && ent.selectionRing) {
-                ent.selectionRing.material = (ent.faction === localFaction ? allyMat : enemyMat);
+                ent.selectionRing.material = (ent.faction === localFaction ? ownMat : (areAllies(ent.faction, localFaction) ? allyMat : enemyMat));
             }
         });
     }
@@ -647,7 +895,7 @@ function setFactionResources(faction, preset) {
 
 function resetFactionStates(preset, startingGearCount) {
     const gearAmt = (startingGearCount !== undefined) ? startingGearCount : 5;
-    ["red", "blue"].forEach(fac => {
+    ALL_FACTIONS.forEach(fac => {
         const st = factionState[fac];
         setFactionResources(fac, preset);
         for (let k in STARTING_POOL_TEMPLATE) {
@@ -707,8 +955,8 @@ let isGameOver = false;
 let needsPathGridUpdate = false;
 let needsRegionGridUpdate = false;
 let currentCommandIndex = 0;
-let soldierTrainingQueue = { "red": [], "blue": [] };
-let siegeTrainingQueue = { "red": [], "blue": [] };
+let soldierTrainingQueue = { "red": [], "orange": [], "blue": [], "purple": [] };
+let siegeTrainingQueue = { "red": [], "orange": [], "blue": [], "purple": [] };
 let gameWinner = null;
 // Wall Drawing States
 let wallDrawMode = null; // "freehand", "line", "box", "circle", "ramp", "gatehouse", "delete", or null
@@ -765,12 +1013,19 @@ function getParentTowerIfTile(ent) {
 }
 
 let _sharedSelRingGeo = null;
+let _sharedSelRingOwnMat = null;
 let _sharedSelRingAllyMat = null;
 let _sharedSelRingEnemyMat = null;
-function _getSharedSelRingMat(isAlly) {
-    if (isAlly) {
+function _getSharedSelRingMat(relation) {
+    if (relation === true || relation === "own") {
+        if (!_sharedSelRingOwnMat) {
+            _sharedSelRingOwnMat = registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0x00ff00, side: THREE.DoubleSide }));
+        }
+        return _sharedSelRingOwnMat;
+    }
+    if (relation === "ally") {
         if (!_sharedSelRingAllyMat) {
-            _sharedSelRingAllyMat = registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0x00ff00, side: THREE.DoubleSide }));
+            _sharedSelRingAllyMat = registerSharedGpuResource(new THREE.MeshBasicMaterial({ color: 0x00e5ff, side: THREE.DoubleSide }));
         }
         return _sharedSelRingAllyMat;
     }
@@ -792,7 +1047,8 @@ function ensureSelectionRing(entity) {
         _sharedSelRingGeo.rotateX(-Math.PI / 2);
         registerSharedGpuResource(_sharedSelRingGeo);
     }
-    const ringMat = _getSharedSelRingMat(entity.faction === localFaction);
+    const rel = entity.faction === localFaction ? "own" : (areAllies(entity.faction, localFaction) ? "ally" : "enemy");
+    const ringMat = _getSharedSelRingMat(rel);
     entity.selectionRing = new THREE.Mesh(_sharedSelRingGeo, ringMat);
     entity.selectionRing.scale.set(r, 1, r);
     entity.selectionRing.visible = selectedEntities.includes(entity);
@@ -817,7 +1073,7 @@ function markStructureForRepair(ent, faction) {
     ent = getParentTowerIfTile(ent);
     if (!canStructureBeRepaired(ent, faction || ent.faction)) return;
     ent.isMarkedForRepair = true;
-    if (window.__gameStateCache && window.__gameStateCache.markedForRepair && (ent.faction === "red" || ent.faction === "blue")) {
+    if (window.__gameStateCache && window.__gameStateCache.markedForRepair && isValidFaction(ent.faction)) {
         const arr = window.__gameStateCache.markedForRepair[ent.faction];
         if (arr && !arr.includes(ent)) arr.push(ent);
     }
@@ -881,15 +1137,22 @@ function generateTerrainHeightMap() {
     const cfg = getMapModeConfig();
     GameRNG.resetStream("terrain");
     MOUNTAINS.length = 0;
+    const keepList = getActiveKeepCoordList();
     let attempts = 0;
     for (let i = 0; i < 3; i++) {
         attempts++;
         let mx = GameRNG.terrain.centered(cfg.mountainSpanX);
         let mz = GameRNG.terrain.centered(cfg.mountainSpanZ);
-        if (attempts < 200 && (
-            Math.hypot(mx - cfg.redKeep.x, mz - cfg.redKeep.z) < 40 ||
-            Math.hypot(mx - cfg.blueKeep.x, mz - cfg.blueKeep.z) < 40
-        )) {
+        let tooClose = false;
+        if (attempts < 200) {
+            for (let ki = 0; ki < keepList.length; ki++) {
+                if (Math.hypot(mx - keepList[ki].x, mz - keepList[ki].z) < 40) {
+                    tooClose = true;
+                    break;
+                }
+            }
+        }
+        if (tooClose) {
             i--; continue;
         }
         const height = GameRNG.terrain.range(cfg.mountainMinH, cfg.mountainMaxH);

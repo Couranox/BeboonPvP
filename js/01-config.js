@@ -222,21 +222,37 @@ let currentPlaylistIndex = 0;
 let currentDifficulty = null;
 
 function startMusic() {
+    let effectiveDiff = gameDifficulty;
+    if (gameDifficulty === "2v2" && typeof window !== "undefined" && window.matchConfig && window.matchConfig.slots) {
+        const rank = { test: 0, easy: 1, medium: 2, hard: 3 };
+        let bestDiff = "medium";
+        let bestRank = -1;
+        for (const fac in window.matchConfig.slots) {
+            const slot = window.matchConfig.slots[fac];
+            if (slot && slot.controller === "bot" && slot.botDifficulty && rank[slot.botDifficulty] !== undefined) {
+                if (rank[slot.botDifficulty] > bestRank) {
+                    bestRank = rank[slot.botDifficulty];
+                    bestDiff = slot.botDifficulty;
+                }
+            }
+        }
+        effectiveDiff = bestDiff;
+    }
     let newPlaylist = [];
-    if (gameDifficulty === 'test') {
+    if (effectiveDiff === 'test') {
         newPlaylist = [
             'music/Crows Over the Fields (Test Mode).mp3',
             'music/Crows Over the Fields notreally nice menu.mp3',
             'music/Three Pillars of the Void.mp3'
         ];
-    } else if (gameDifficulty === 'easy') {
+    } else if (effectiveDiff === 'easy') {
         newPlaylist = [
             'music/Crows Over the Fields (Easy Mode).mp3',
             'music/Crows Over the Fields (Test Mode).mp3',
             'music/Crows Over the Fields notreally nice menu.mp3',
             'music/Three Pillars of the Void.mp3'
         ];
-    } else if (gameDifficulty === 'medium') {
+    } else if (effectiveDiff === 'medium') {
         newPlaylist = [
             'music/Crows Over the Fields (Medium1).mp3',
             'music/Crows Over the Fields (Medium2).mp3',
@@ -245,7 +261,7 @@ function startMusic() {
             'music/Crows Over the Fields notreally nice menu.mp3',
             'music/Three Pillars of the Void.mp3'
         ];
-    } else if (gameDifficulty === 'hard' || gameDifficulty === 'pvp') {
+    } else if (effectiveDiff === 'hard' || effectiveDiff === 'pvp') {
         newPlaylist = [
             'music/Crows Over the Fields (Hard Mode).mp3',
             'music/Crows Over the Fields (Medium2).mp3',
@@ -277,8 +293,9 @@ function startMusic() {
         });
     }
 
-    if (currentDifficulty !== gameDifficulty) {
-        currentDifficulty = gameDifficulty;
+    const playlistKey = gameDifficulty + ":" + effectiveDiff;
+    if (currentDifficulty !== playlistKey) {
+        currentDifficulty = playlistKey;
         currentPlaylist = newPlaylist;
         currentPlaylistIndex = 0;
         bgMusic.loop = (currentPlaylist.length === 1);

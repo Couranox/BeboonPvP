@@ -86,7 +86,7 @@ function handlePeasantWander(entity, deltaTime) {
             revertWagonToPeasant(entity);
             return;
         }
-        const keep = (window.__gameStateCache ? (entity.faction === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
+        const keep = getFactionKeep(entity.faction);
         let hasKeepGoods = false;
         let hasBarracksGoods = false;
         for (let key in entity.wagon) {
@@ -158,7 +158,7 @@ function handlePeasantWander(entity, deltaTime) {
         }
     }
     if ((entity.payloadAmount && entity.payloadAmount > 0) || entity.craftedItem || entity.disbandGoods) {
-        const keep = (window.__gameStateCache ? (entity.faction === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
+        const keep = getFactionKeep(entity.faction);
         if (entity.disbandGoods) {
             const barracks = findNearestBarracks(entity.x, entity.z, entity.faction);
             const dest = barracks || keep;
@@ -306,21 +306,22 @@ function _sortPlannedWallsInPlace(plannedWalls, keep) {
     });
 }
 
-const _plannedWallsCache = { red: null, blue: null };
-const _plannedWallsIndexMap = { red: null, blue: null };
-const _plannedWallsCacheTick = { red: -1, blue: -1 };
+const _plannedWallsCache = { red: null, orange: null, blue: null, purple: null };
+const _plannedWallsIndexMap = { red: null, orange: null, blue: null, purple: null };
+const _plannedWallsCacheTick = { red: -1, orange: -1, blue: -1, purple: -1 };
 function invalidatePlannedWallsCache(faction) {
-    if (faction === "red" || faction === "blue") {
+    if (isValidFaction(faction)) {
         _plannedWallsCacheTick[faction] = -1;
     } else {
-        _plannedWallsCacheTick.red = -1;
-        _plannedWallsCacheTick.blue = -1;
+        for (let i = 0; i < ALL_FACTIONS.length; i++) {
+            _plannedWallsCacheTick[ALL_FACTIONS[i]] = -1;
+        }
     }
 }
 window.invalidatePlannedWallsCache = invalidatePlannedWallsCache;
 
 function _getSortedPlannedWallsForFaction(faction) {
-    const fKey = faction === "blue" ? "blue" : "red";
+    const fKey = normalizeFaction(faction);
     if (_plannedWallsCacheTick[fKey] === simTick && _plannedWallsCache[fKey] !== null) {
         return { walls: _plannedWallsCache[fKey], indexMap: _plannedWallsIndexMap[fKey] };
     }
@@ -334,7 +335,7 @@ function _getSortedPlannedWallsForFaction(faction) {
             plannedWalls.push(e);
         }
     }
-    const keep = (window.__gameStateCache ? (fKey === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
+    const keep = getFactionKeep(fKey);
     _sortPlannedWallsInPlace(plannedWalls, keep);
     const wallIndexMap = new Map();
     for (let i = 0; i < plannedWalls.length; i++) {
@@ -394,7 +395,7 @@ function findNextChainedWall(unit, isFetching = false, fallbackRef = null) {
         plannedWalls.push(e);
     }
     if (plannedWalls.length > 0) {
-        const keep = (window.__gameStateCache ? (unit.faction === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
+        const keep = getFactionKeep(unit.faction);
         let currentlyCarriedMap = buildCarriedMap(unit.faction, unit);
         let bestWall = null;
         let bestScore = -Infinity;
@@ -502,7 +503,7 @@ function consumeBlueprintResources(b) {
                 if (p.payloadAmount > 0) {
                     p.state = "returning_payload";
                     p.payloadResource = rType;
-                    const keep = (window.__gameStateCache ? (p.faction === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
+                    const keep = getFactionKeep(p.faction);
                     if (keep) p.targetPosition = new THREE.Vector3(keep.x, getTerrainHeight(keep.x, keep.z), keep.z);
                 } else {
                     p.intendedFetchAmount = 0;
@@ -536,7 +537,7 @@ function refundBlueprintResources(b) {
                 if (p.payloadAmount > 0) {
                     p.state = "returning_payload";
                     p.payloadResource = rType;
-                    const keep = (window.__gameStateCache ? (p.faction === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
+                    const keep = getFactionKeep(p.faction);
                     if (keep) p.targetPosition = new THREE.Vector3(keep.x, getTerrainHeight(keep.x, keep.z), keep.z);
                 } else {
                     p.intendedFetchAmount = 0;
@@ -795,9 +796,8 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
         if (unit.isSimHidden || unit.state === "dead") return;
         const cellIdx = getSpatialCell(unit.x, unit.z);
         unitGrid[cellIdx].push(unit);
-        if (unit.faction === "red") unitCellFactionMask[cellIdx] |= 1;
-        else if (unit.faction === "blue") unitCellFactionMask[cellIdx] |= 2;
-        else if (unit.faction && unit.faction !== "neutral") unitCellFactionMask[cellIdx] |= 4;
+        const _uFBit = getFactionBit(unit.faction);
+        if (_uFBit) unitCellFactionMask[cellIdx] |= _uFBit;
         if (unit.type === "siege_tower" && !unit.isPlanned) {
             unit._towerFrameStartX = unit.x;
             unit._towerFrameStartZ = unit.z;
@@ -865,7 +865,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                 if (!reassigned) {
                     if (unit.payloadAmount > 0 || (unit.state === "constructing_fetching" && unit.payloadAmount > 0)) {
                         unit.state = "returning_payload";
-                        const keep = (window.__gameStateCache ? (unit.faction === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
+                        const keep = getFactionKeep(unit.faction);
                         if (keep) unit.targetPosition = new THREE.Vector3(keep.x, getTerrainHeight(keep.x, keep.z), keep.z);
                     } else {
                         if (unit.homeBuilding && unit.homeBuilding.state !== "dead") {
@@ -954,7 +954,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                         const remainingNeeded = (b.resourcesNeededTotal || 0) - b.resourcesDelivered;
                         unit.intendedFetchAmount = Math.min(20, remainingNeeded);
                         unit.payloadResource = b.material || ((b.type === "wall_column" || b.type === "gatehouse" || b.type === "wall_ramp" || b.type === "tower") ? "stone" : "wood");
-                        const keep = (window.__gameStateCache ? (unit.faction === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
+                        const keep = getFactionKeep(unit.faction);
                         if (keep) {
                             unit.targetPosition = new THREE.Vector3(keep.x, getTerrainHeight(keep.x, keep.z), keep.z);
                         }
@@ -1001,7 +1001,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                 if (distToTarget <= 6.0) {
                     const fRes = getFactionResources(unit.faction);
                     if (unit.craftedItem && unit.payloadAmount > 0) {
-                        const fallbackKeep = window.__gameStateCache ? (unit.faction === "red" ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null;
+                        const fallbackKeep = getFactionKeep(unit.faction);
                         const cKey = unit.craftedItem.toLowerCase().replace(/\s+/g, "_");
                         const isLux = ["premium_food", "brew", "furniture", "gem", "fine_wares"].includes(cKey);
                         const targetDrop = unit.targetBuilding || (isEconomyFaction(unit.faction) ? ((isLux ? findNearestDropoff(unit.x, unit.z, unit.faction) : findNearestMilitaryDropoff(unit.x, unit.z, unit.faction)) || fallbackKeep) : null);
@@ -1140,7 +1140,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                         if (unit.mesh) {
                             unit.mesh.rotation.y = unit.rotationY;
                         }
-                        const keep = (window.__gameStateCache ? (unit.faction === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
+                        const keep = getFactionKeep(unit.faction);
                         let keepDist = 0;
                         if (keep) {
                             keepDist = Math.hypot(b.x - keep.x, b.z - keep.z);
@@ -1264,13 +1264,15 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                     pathEndsTooFar = Math.hypot(lastNode.x - unit.targetPosition.x, lastNode.z - unit.targetPosition.z) > Math.max(1.5, pathRadius + 0.5);
                 }
             }
-            const isFlowfieldActive = (unit.useFlowfield === "redKeep" && hasRedKeepFlowfield && unit.state === "fightmove" && (!unit.targetEntity || unit.targetEntity.state === "dead"));
+            const _ffTargetFac = unit.useFlowfield === "redKeep" ? "red" : unit.useFlowfield;
+            const _activeFF = (_ffTargetFac && typeof getKeepFlowfield === "function") ? getKeepFlowfield(_ffTargetFac) : null;
+            const isFlowfieldActive = (Boolean(_activeFF && _activeFF.valid) && unit.state === "fightmove" && (!unit.targetEntity || unit.targetEntity.state === "dead"));
             let distToFlowKeep = 999;
             if (isFlowfieldActive) {
-                const redKeep = (window.__gameStateCache ? window.__gameStateCache.redKeep : null);
-                distToFlowKeep = redKeep ? Math.hypot(redKeep.x - unit.x, redKeep.z - unit.z) : 999;
+                const _flowKeep = getFactionKeep(_ffTargetFac);
+                distToFlowKeep = _flowKeep ? Math.hypot(_flowKeep.x - unit.x, _flowKeep.z - unit.z) : 999;
                 if (distToFlowKeep <= 20.0) {
-                    unit.useFlowfield = null; // Drop flowfield and switch to tactical local A* near player base
+                    unit.useFlowfield = null; // Drop flowfield and switch to tactical local A* near target base
                 }
             }
 
@@ -1283,7 +1285,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                     const fcx = Math.max(0, Math.min(MAP_MAX_X, Math.round(unit.x) + MAP_HALF_W));
                     const fcz = Math.max(0, Math.min(MAP_MAX_Z, Math.round(unit.z) + MAP_HALF_H));
                     const fcIdx = fcz * MAP_WIDTH + fcx;
-                    if (redKeepFlowfieldX[fcIdx] !== 0 || redKeepFlowfieldZ[fcIdx] !== 0) {
+                    if (_activeFF.fx[fcIdx] !== 0 || _activeFF.fz[fcIdx] !== 0) {
                         shouldFindPath = false; // Bypass heavy A* completely!
                     }
                 }
@@ -1371,8 +1373,8 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                 const fcx = Math.max(0, Math.min(MAP_MAX_X, Math.round(unit.x) + MAP_HALF_W));
                 const fcz = Math.max(0, Math.min(MAP_MAX_Z, Math.round(unit.z) + MAP_HALF_H));
                 const fcIdx = fcz * MAP_WIDTH + fcx;
-                const fx = redKeepFlowfieldX[fcIdx];
-                const fz = redKeepFlowfieldZ[fcIdx];
+                const fx = _activeFF.fx[fcIdx];
+                const fz = _activeFF.fz[fcIdx];
                 if (fx !== 0 || fz !== 0) {
                     localTarget = { x: unit.x + fx * 2.5, z: unit.z + fz * 2.5, y: unit.y };
                 } else if (unit.targetPosition) {
@@ -2241,7 +2243,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                             }
                         }
 
-                        const isCombatPush = (uA.faction !== uB.faction);
+                        const isCombatPush = areEnemies(uA.faction, uB.faction);
 
                         if (floorAY < uA.y - 1.2 && isOnSiegeA) {
                             const damp = isCombatPush ? 0.6 : 0.35;
@@ -2360,7 +2362,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                     let rType = b.material || ((b.type === "wall_column" || b.type === "gatehouse" || b.type === "wall_ramp") ? "stone" : "wood");
                     let unassignedCost = (b.resourcesNeededTotal || 0) - (b.resourcesDelivered || 0);
                     let keepDist = 0;
-                    const keep = (window.__gameStateCache ? (b.faction === 'red' ? window.__gameStateCache.redKeep : window.__gameStateCache.blueKeep) : null);
+                    const keep = getFactionKeep(b.faction);
                     if (keep) {
                         keepDist = Math.hypot(b.x - keep.x, b.z - keep.z);
                     }
@@ -2539,7 +2541,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
             }
             if (isColliding) {
                 if (b.isPlanned) {
-                    if (unit.faction !== b.faction && unit.type !== "tree") {
+                    if (areEnemies(unit.faction, b.faction) && unit.type !== "tree") {
                         triggerDeath(b, unit);
                         return;
                     } else if (b.resourcesDelivered === 0) {

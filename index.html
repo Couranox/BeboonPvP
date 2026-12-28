@@ -16,6 +16,7 @@
 <body>
     <div id="wall-cost-tooltip" style="position: absolute; display: none; background: rgba(0,0,0,0.8); color: white; padding: 5px 10px; border-radius: 0 0 4px 4px; pointer-events: none; font-family: 'Outfit', sans-serif; font-size: 14px; z-index: 1000; font-weight: bold; text-shadow: 1px 1px 2px black;"></div>
     <div id="perf-overlay" style="display: none;"></div>
+    <div id="spectate-banner">Your King fell — Spectating Ally</div>
     <!-- Start Screen Overlay -->
     <div id="start-screen" class="parchment-theme" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1000; display: flex; flex-direction: column; justify-content: center; align-items: center; background-color: rgba(0,0,0,0.8);">
         <h1 style="color: #4a3c31; font-size: 4em; margin-bottom: 0.35em; text-shadow: 2px 2px 4px rgba(0,0,0,0.3);">Kingdom Strategy Pro</h1>
@@ -33,12 +34,19 @@
                         <label style="font-weight: 700;">Height (Z): <input id="custom-map-h" type="number" min="100" max="600" step="2" value="300" style="width: 66px; padding: 3px 6px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
                     </div>
                     <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-                        <label style="font-weight: 700; color: #9c2424;">Red Keep X: <input id="custom-keep-x" type="number" step="1" value="-80" style="width: 66px; padding: 3px 6px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
-                        <label style="font-weight: 700; color: #9c2424;">Z: <input id="custom-keep-z" type="number" step="1" value="-40" style="width: 66px; padding: 3px 6px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
-                        <span id="custom-blue-keep-label" style="font-weight: 700; color: #1d437a; font-size: 0.92em;">Blue Keep: (80, 40)</span>
+                        <label style="font-weight: 700; color: #9c2424;">Red X: <input id="custom-keep-x" type="number" step="1" value="-80" style="width: 62px; padding: 3px 5px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
+                        <label style="font-weight: 700; color: #9c2424;">Z: <input id="custom-keep-z" type="number" step="1" value="-40" style="width: 62px; padding: 3px 5px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
+                        <span id="custom-blue-keep-label" style="font-weight: 700; color: #1d437a; font-size: 0.9em;">Blue: (80, 40)</span>
+                    </div>
+                    <div id="custom-2v2-slot-row" style="display: none; gap: 10px; align-items: center; flex-wrap: wrap;">
+                        <label style="font-weight: 700; color: #e65100;">Orange X: <input id="custom-orange-x" type="number" step="1" value="-80" style="width: 62px; padding: 3px 5px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
+                        <label style="font-weight: 700; color: #e65100;">Z: <input id="custom-orange-z" type="number" step="1" value="65" style="width: 62px; padding: 3px 5px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
+                        <span id="custom-purple-keep-label" style="font-weight: 700; color: #6a1b9a; font-size: 0.9em;">Purple: (80, -65)</span>
                     </div>
                     <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                         <button id="btn-custom-center-keeps" type="button" class="action-btn" style="padding: 4px 10px; font-size: 0.85em; cursor: pointer;">Auto 50/50 Ends</button>
+                        <button id="btn-custom-toggle-2v2" type="button" class="action-btn" style="padding: 4px 10px; font-size: 0.85em; cursor: pointer;">Mode: 1v1</button>
+                        <button id="btn-custom-place-slot" type="button" class="action-btn" style="display: none; padding: 4px 10px; font-size: 0.85em; cursor: pointer; border-color: #d32f2f;">Placing: Red</button>
                         <button id="btn-custom-apply" type="button" class="wood-btn-gold" style="width: auto; margin-top: 0; padding: 4px 12px; font-size: 0.85em; cursor: pointer;">Apply Custom</button>
                         <span id="custom-map-hint" style="font-size: 0.82em; color: #5d4037;">Even sizes 100–600 (max 300k tiles). Click map to place Red Keep.</span>
                     </div>
@@ -59,7 +67,122 @@
             <button id="btn-easy-mode" class="action-btn" style="padding: 20px 40px; font-size: 1.5em; cursor: pointer; background: linear-gradient(to bottom, #7db37d, #497a49); color: white;">Play Easy Mode</button>
             <button id="btn-medium-mode" class="action-btn" style="padding: 20px 40px; font-size: 1.5em; cursor: pointer; background: linear-gradient(to bottom, #d68545, #a5611d); color: white;">Play Medium Mode</button>
             <button id="btn-hard-mode" class="action-btn" style="padding: 20px 40px; font-size: 1.5em; cursor: pointer; background: linear-gradient(to bottom, #d64545, #a51d1d); color: white;">Play Hard Mode</button>
+            <button id="btn-2v2-mode" class="action-btn" style="padding: 20px 40px; font-size: 1.5em; cursor: pointer; background: linear-gradient(to bottom, #7b1fa2, #4a148c); color: white; border-color: #ffd54f;">Play 2v2 Skirmish</button>
             <button id="btn-pvp-mode" class="action-btn" style="padding: 20px 40px; font-size: 1.5em; cursor: pointer; background: linear-gradient(to bottom, #3b6fb6, #1d437a); color: white; border-color: #ffd54f;"><span data-icon="swords_crossed"></span> Play PvP (Online)</button>
+        </div>
+    </div>
+
+    <!-- Single-Player 2v2 Skirmish Setup Modal -->
+    <div id="skirmish-2v2-modal" class="parchment-theme" style="display: none;">
+        <div class="pvp-lobby-card" style="width: min(620px, 94vw);">
+            <div class="pvp-lobby-header">
+                <h2>2v2 Skirmish Setup</h2>
+                <button id="btn-2v2-close" type="button" class="action-btn" style="padding: 6px 14px; background: #6d4c41; color: white; cursor: pointer;">Back</button>
+            </div>
+            <div style="font-size: 0.9em; color: #5d4037; margin-bottom: 6px;">Pick your slot, assign allies and enemies (Easy / Medium / Hard / Empty). Team 2 custom positions double-mirror Team 1 automatically.</div>
+            <div class="skirmish-teams-grid">
+                <div class="skirmish-team-box">
+                    <div class="skirmish-team-title">Team 1</div>
+                    <div class="skirmish-slot-row">
+                        <span><span class="skirmish-swatch" style="background:#d32f2f;"></span>Red</span>
+                        <select id="skirmish-role-red" class="pvp-select" style="width: 145px;">
+                            <option value="human" selected>You (Human)</option>
+                            <option value="easy">Easy Bot</option>
+                            <option value="medium">Medium Bot</option>
+                            <option value="hard">Hard Bot</option>
+                            <option value="empty">Empty</option>
+                        </select>
+                    </div>
+                    <div class="skirmish-slot-row">
+                        <span><span class="skirmish-swatch" style="background:#f57c00;"></span>Orange</span>
+                        <select id="skirmish-role-orange" class="pvp-select" style="width: 145px;">
+                            <option value="human">You (Human)</option>
+                            <option value="easy">Easy Bot</option>
+                            <option value="medium" selected>Medium Bot</option>
+                            <option value="hard">Hard Bot</option>
+                            <option value="empty">Empty</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="skirmish-team-box">
+                    <div class="skirmish-team-title">Team 2 (Mirrored)</div>
+                    <div class="skirmish-slot-row">
+                        <span><span class="skirmish-swatch" style="background:#1976d2;"></span>Blue</span>
+                        <select id="skirmish-role-blue" class="pvp-select" style="width: 145px;">
+                            <option value="human">You (Human)</option>
+                            <option value="easy" selected>Easy Bot</option>
+                            <option value="medium">Medium Bot</option>
+                            <option value="hard">Hard Bot</option>
+                            <option value="empty">Empty</option>
+                        </select>
+                    </div>
+                    <div class="skirmish-slot-row">
+                        <span><span class="skirmish-swatch" style="background:#7b1fa2;"></span>Purple</span>
+                        <select id="skirmish-role-purple" class="pvp-select" style="width: 145px;">
+                            <option value="human">You (Human)</option>
+                            <option value="easy">Easy Bot</option>
+                            <option value="medium" selected>Medium Bot</option>
+                            <option value="hard">Hard Bot</option>
+                            <option value="empty">Empty</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div class="pvp-rules-box" style="margin-top: 8px;">
+                <div style="display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin-bottom: 10px;">
+                    <div style="flex: 1 1 200px;">
+                        <label for="skirmish-map-mode-select" style="font-weight: 700; display: block; margin-bottom: 4px;">Map Mode:</label>
+                        <select id="skirmish-map-mode-select" class="pvp-select">
+                            <option value="standard" selected>Standard (300×300)</option>
+                            <option value="lane">Long Corridor (500×100)</option>
+                            <option value="custom">Custom Size &amp; Keeps...</option>
+                        </select>
+                    </div>
+                    <div style="flex: 1 1 220px;">
+                        <label for="skirmish-seed-input" style="font-weight: 700; display: block; margin-bottom: 4px;">Map / Seed Code:</label>
+                        <div style="display: flex; gap: 6px; align-items: center;">
+                            <input id="skirmish-seed-input" type="text" placeholder="Random" autocomplete="off" spellcheck="false" style="flex: 1; min-width: 110px; padding: 6px 8px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-family: monospace; font-weight: 700; font-size: 0.9em;">
+                            <button id="btn-skirmish-copy-seed" type="button" class="wood-btn-gold" style="width: auto; margin-top: 0; padding: 5px 10px; font-size: 0.8em;">Copy</button>
+                            <button id="btn-skirmish-random-seed" type="button" class="action-btn" style="padding: 5px 9px; font-size: 0.8em; cursor: pointer;" title="Random Seed"><span data-icon="dice"></span></button>
+                        </div>
+                    </div>
+                </div>
+                <div id="skirmish-custom-map-box" style="display: none; background: rgba(139, 90, 43, 0.12); border: 1px solid rgba(139, 90, 43, 0.35); border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; font-size: 0.86em;">
+                    <div style="display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+                        <div style="display: flex; flex-direction: column; gap: 6px; flex: 1 1 260px;">
+                            <div style="display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center;">
+                                <label style="font-weight: 700;">W <input id="skirmish-custom-w" type="number" min="100" max="600" step="2" value="300" style="width: 58px; padding: 3px 5px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
+                                <label style="font-weight: 700;">H <input id="skirmish-custom-h" type="number" min="100" max="600" step="2" value="300" style="width: 58px; padding: 3px 5px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
+                            </div>
+                            <div style="display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center;">
+                                <label style="font-weight: 700; color: #9c2424;">Red X <input id="skirmish-custom-rx" type="number" step="1" value="-80" style="width: 54px; padding: 3px 5px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
+                                <label style="font-weight: 700; color: #9c2424;">Z <input id="skirmish-custom-rz" type="number" step="1" value="-65" style="width: 54px; padding: 3px 5px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
+                                <span id="skirmish-custom-blue-label" style="font-weight: 700; color: #1d437a; font-size: 0.9em;">Blue: (80, 65)</span>
+                            </div>
+                            <div style="display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center;">
+                                <label style="font-weight: 700; color: #e65100;">Orange X <input id="skirmish-custom-ox" type="number" step="1" value="-80" style="width: 54px; padding: 3px 5px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
+                                <label style="font-weight: 700; color: #e65100;">Z <input id="skirmish-custom-oz" type="number" step="1" value="65" style="width: 54px; padding: 3px 5px; border: 1px solid #8b5a2b; border-radius: 4px; background: #fffaf0; color: #3e2723; font-weight: 700;"></label>
+                                <span id="skirmish-custom-purple-label" style="font-weight: 700; color: #6a1b9a; font-size: 0.9em;">Purple: (80, -65)</span>
+                            </div>
+                            <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                                <button id="btn-skirmish-place-red" type="button" class="action-btn" style="padding: 3px 9px; font-size: 0.82em; cursor: pointer; border: 2px solid #ffd54f;">Place Red</button>
+                                <button id="btn-skirmish-place-orange" type="button" class="action-btn" style="padding: 3px 9px; font-size: 0.82em; cursor: pointer; border: 2px solid #8b5a2b;">Place Orange</button>
+                                <button id="btn-skirmish-custom-auto" type="button" class="action-btn" style="padding: 3px 9px; font-size: 0.82em; cursor: pointer;">Auto 4 Corners</button>
+                            </div>
+                        </div>
+                        <canvas id="skirmish-custom-map-preview" width="180" height="118" title="Click or drag Red / Orange Keep (Blue &amp; Purple mirror automatically)" style="border: 2px solid #4e342e; border-radius: 4px; background: #2c241b; cursor: crosshair; flex-shrink: 0;"></canvas>
+                    </div>
+                </div>
+                <label for="skirmish-res-preset" style="font-weight: 700; display: block; margin-bottom: 4px;">Starting Resources (Your Kingdom):</label>
+                <select id="skirmish-res-preset" class="pvp-select">
+                    <option value="standard" selected>Standard (100 Res + 100 Bread, 5 Barracks Gear)</option>
+                    <option value="rich">Rich Start (1,000 Res + 250 Bread, 5 Barracks Gear)</option>
+                    <option value="warchest">War Chest (10,000 Res + 500 Bread, 10 Barracks Gear)</option>
+                    <option value="test">Sandbox (10,000 Res, 5 Barracks Gear)</option>
+                </select>
+            </div>
+            <div id="skirmish-2v2-warning" style="display: none; margin: 8px 0; padding: 6px 10px; border-radius: 4px; background: rgba(198,40,40,0.14); border: 1px solid #c62828; color: #8e0000; font-size: 0.88em; font-weight: 700;"></div>
+            <button id="btn-2v2-start-match" type="button" class="pvp-start-btn" style="margin-top: 8px;">Start 2v2 Match</button>
         </div>
     </div>
 
@@ -94,6 +217,76 @@
                 </div>
 
                 <div class="pvp-rules-box">
+                    <div style="margin-bottom: 10px;">
+                        <label for="pvp-match-format-select" style="font-weight: 700; display: block; margin-bottom: 4px;">Match Format:</label>
+                        <select id="pvp-match-format-select" class="pvp-select">
+                            <option value="1v1" selected>1v1 (2 Players)</option>
+                            <option value="2v2">2v2 (Teams + Bots)</option>
+                        </select>
+                    </div>
+                    <div id="pvp-2v2-slots-box" style="display: none; margin-bottom: 10px;">
+                        <div class="skirmish-teams-grid" style="margin: 4px 0 6px 0;">
+                            <div class="skirmish-team-box">
+                                <div class="skirmish-team-title">Team 1</div>
+                                <div class="skirmish-slot-row">
+                                    <span><span class="skirmish-swatch" style="background:#d32f2f;"></span>Red</span>
+                                    <select id="pvp-slot-red" class="pvp-select" style="width: 145px;">
+                                        <option value="host" selected>Host (You)</option>
+                                        <option value="p2">Player 2 (Guest)</option>
+                                        <option value="p3">Player 3 (Guest)</option>
+                                        <option value="p4">Player 4 (Guest)</option>
+                                        <option value="easy">Easy Bot</option>
+                                        <option value="medium">Medium Bot</option>
+                                        <option value="hard">Hard Bot</option>
+                                        <option value="empty">Empty</option>
+                                    </select>
+                                </div>
+                                <div class="skirmish-slot-row">
+                                    <span><span class="skirmish-swatch" style="background:#f57c00;"></span>Orange</span>
+                                    <select id="pvp-slot-orange" class="pvp-select" style="width: 145px;">
+                                        <option value="host">Host (You)</option>
+                                        <option value="p2" selected>Player 2 (Guest)</option>
+                                        <option value="p3">Player 3 (Guest)</option>
+                                        <option value="p4">Player 4 (Guest)</option>
+                                        <option value="easy">Easy Bot</option>
+                                        <option value="medium">Medium Bot</option>
+                                        <option value="hard">Hard Bot</option>
+                                        <option value="empty">Empty</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="skirmish-team-box">
+                                <div class="skirmish-team-title">Team 2 (Mirrored)</div>
+                                <div class="skirmish-slot-row">
+                                    <span><span class="skirmish-swatch" style="background:#1976d2;"></span>Blue</span>
+                                    <select id="pvp-slot-blue" class="pvp-select" style="width: 145px;">
+                                        <option value="host">Host (You)</option>
+                                        <option value="p2">Player 2 (Guest)</option>
+                                        <option value="p3">Player 3 (Guest)</option>
+                                        <option value="p4">Player 4 (Guest)</option>
+                                        <option value="easy">Easy Bot</option>
+                                        <option value="medium" selected>Medium Bot</option>
+                                        <option value="hard">Hard Bot</option>
+                                        <option value="empty">Empty</option>
+                                    </select>
+                                </div>
+                                <div class="skirmish-slot-row">
+                                    <span><span class="skirmish-swatch" style="background:#7b1fa2;"></span>Purple</span>
+                                    <select id="pvp-slot-purple" class="pvp-select" style="width: 145px;">
+                                        <option value="host">Host (You)</option>
+                                        <option value="p2">Player 2 (Guest)</option>
+                                        <option value="p3">Player 3 (Guest)</option>
+                                        <option value="p4">Player 4 (Guest)</option>
+                                        <option value="easy">Easy Bot</option>
+                                        <option value="medium" selected>Medium Bot</option>
+                                        <option value="hard">Hard Bot</option>
+                                        <option value="empty">Empty</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="pvp-2v2-slot-warning" style="display: none; padding: 5px 9px; border-radius: 4px; background: rgba(198,40,40,0.14); border: 1px solid #c62828; color: #8e0000; font-size: 0.85em; font-weight: 700;"></div>
+                    </div>
                     <div style="display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin-bottom: 10px;">
                         <div style="flex: 1 1 200px;">
                             <label for="pvp-map-mode-select" style="font-weight: 700; display: block; margin-bottom: 4px;">Map Mode:</label>
@@ -118,19 +311,27 @@
                                 <div style="display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center;">
                                     <label style="font-weight: 700;">W <input id="pvp-custom-w" type="number" min="100" max="600" step="2" value="300" style="width: 58px; padding: 3px 5px;"></label>
                                     <label style="font-weight: 700;">H <input id="pvp-custom-h" type="number" min="100" max="600" step="2" value="300" style="width: 58px; padding: 3px 5px;"></label>
-                                    <label style="font-weight: 700; color: #9c2424;">Red X <input id="pvp-custom-kx" type="number" step="1" value="-80" style="width: 58px; padding: 3px 5px;"></label>
-                                    <label style="font-weight: 700; color: #9c2424;">Red Z <input id="pvp-custom-kz" type="number" step="1" value="-40" style="width: 58px; padding: 3px 5px;"></label>
+                                </div>
+                                <div style="display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center;">
+                                    <label style="font-weight: 700; color: #9c2424;">Red X <input id="pvp-custom-kx" type="number" step="1" value="-80" style="width: 54px; padding: 3px 5px;"></label>
+                                    <label style="font-weight: 700; color: #9c2424;">Z <input id="pvp-custom-kz" type="number" step="1" value="-40" style="width: 54px; padding: 3px 5px;"></label>
                                     <span id="pvp-custom-blue-label" style="font-weight: 700; color: #1d437a;">Blue: (80, 40)</span>
                                 </div>
-                                <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+                                <div id="pvp-custom-2v2-row" style="display: none; flex-wrap: wrap; gap: 6px 8px; align-items: center;">
+                                    <label style="font-weight: 700; color: #e65100;">Orange X <input id="pvp-custom-ox" type="number" step="1" value="-80" style="width: 54px; padding: 3px 5px;"></label>
+                                    <label style="font-weight: 700; color: #e65100;">Z <input id="pvp-custom-oz" type="number" step="1" value="65" style="width: 54px; padding: 3px 5px;"></label>
+                                    <span id="pvp-custom-purple-label" style="font-weight: 700; color: #6a1b9a;">Purple: (80, -65)</span>
+                                </div>
+                                <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                                    <button id="btn-pvp-place-red" type="button" class="action-btn" style="display: none; padding: 3px 9px; font-size: 0.82em; cursor: pointer; border: 2px solid #ffd54f;">Place Red</button>
+                                    <button id="btn-pvp-place-orange" type="button" class="action-btn" style="display: none; padding: 3px 9px; font-size: 0.82em; cursor: pointer; border: 2px solid #8b5a2b;">Place Orange</button>
                                     <button id="btn-pvp-custom-center-keeps" type="button" class="action-btn" style="padding: 3px 9px; font-size: 0.85em; cursor: pointer;">Auto 50/50 Ends</button>
-                                    <span style="font-size: 0.82em; color: #5d4037;">Click/drag map to place Red Keep (Blue mirrored).</span>
                                 </div>
                             </div>
-                            <canvas id="pvp-custom-map-preview" width="160" height="104" title="Click or drag to place Red Keep (Blue Keep is mirrored)" style="border: 2px solid #4e342e; border-radius: 4px; background: #2c241b; cursor: crosshair; flex-shrink: 0;"></canvas>
+                            <canvas id="pvp-custom-map-preview" width="180" height="118" title="Click or drag Keep (mirrored on Team 2)" style="border: 2px solid #4e342e; border-radius: 4px; background: #2c241b; cursor: crosshair; flex-shrink: 0;"></canvas>
                         </div>
                     </div>
-                    <label for="pvp-preset-select" style="font-weight: 700; display: block; margin-bottom: 6px;">Starting Kingdom Resources (Both Players):</label>
+                    <label for="pvp-preset-select" style="font-weight: 700; display: block; margin-bottom: 6px;">Starting Kingdom Resources (Human Players):</label>
                     <select id="pvp-preset-select" class="pvp-select">
                         <option value="standard" selected>Standard (100 Res + 100 Bread, 5 Barracks Gear)</option>
                         <option value="rich">Rich Start (1,000 Res + 250 Bread, 5 Barracks Gear)</option>
@@ -161,6 +362,7 @@
                         <button id="btn-pvp-join-room" class="wood-btn-gold" style="width: auto; padding: 10px 24px; font-size: 1.05rem; margin-top: 0;">Join Room</button>
                     </div>
                     <div id="pvp-guest-rules-summary" style="margin-top: 10px; font-size: 0.9em; color: #5d4037; font-weight: 600;">Host Rules: Standard (synced once connected)</div>
+                    <div id="pvp-guest-slot-badge" style="margin-top: 6px; font-size: 0.9em; font-weight: 700; color: #3e2723;"></div>
                 </div>
             </div>
 
