@@ -467,6 +467,7 @@ const PvpCommands = (function() {
                 break;
             }
             fRes.gold -= goldCost;
+            if (window.MatchStats) window.MatchStats.recordGoldSpent(ownerFac, "training", goldCost);
             soldierTrainingQueue[ownerFac].push({
                 weapon: weapon,
                 armors: [],
@@ -536,6 +537,7 @@ const PvpCommands = (function() {
             }
 
             fRes.gold -= goldCost;
+            if (window.MatchStats) window.MatchStats.recordGoldSpent(ownerFac, "training", goldCost);
             b.inventory[weapon]--;
             finalArmors.forEach(aKey => { b.inventory[aKey]--; });
             soldierTrainingQueue[ownerFac].push({
@@ -570,6 +572,7 @@ const PvpCommands = (function() {
             if (fRes.wood < cost.wood) { if (i === 0 && ownerFac === localFaction) showStatusLog("Missing Wood! Required: " + cost.wood); break; }
             if (fRes.iron < cost.iron) { if (i === 0 && ownerFac === localFaction) showStatusLog("Missing Iron! Required: " + cost.iron); break; }
             fRes.gold -= cost.gold;
+            if (window.MatchStats) window.MatchStats.recordGoldSpent(ownerFac, "training", cost.gold);
             fRes.wood -= cost.wood;
             fRes.iron -= cost.iron;
             siegeTrainingQueue[ownerFac].push({

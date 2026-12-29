@@ -415,7 +415,10 @@ function tryPlaceBuildingAt(pt, mode, factionOverride, prodIdxOverride) {
         currentCommandIndex++;
         return;
     }
-    if (effCost.goldCost) fRes.gold -= effCost.goldCost;
+    if (effCost.goldCost) {
+        fRes.gold -= effCost.goldCost;
+        if (window.MatchStats) window.MatchStats.recordGoldSpent(ownerFac, "construction", effCost.goldCost);
+    }
     if (effCost.ironCost) fRes.iron -= effCost.ironCost;
     // Construct Planned Building
     const building = createEntity(mode, ownerFac, pt.x, pt.z, true);

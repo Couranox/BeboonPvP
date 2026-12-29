@@ -909,6 +909,7 @@ function resetFactionStates(preset, startingGearCount) {
     });
     globalFoodTimer = 20.0;
     starvationTimer = 1.0;
+    if (window.MatchStats) window.MatchStats.reset();
     syncLocalFactionAliases();
 }
 window.resetFactionStates = resetFactionStates;

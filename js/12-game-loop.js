@@ -59,6 +59,7 @@ function stepSimulation(deltaTime) {
 
     if (!isGameOver) {
         if (simTick % 30 === 0) handleSpawning(deltaTime * 30);
+        if (simTick % 60 === 1 && window.MatchStats) window.MatchStats.sampleSnapshots();
         window.autoTradeTimer = (window.autoTradeTimer || 0) + deltaTime;
         if (window.autoTradeTimer >= 1.0) {
             window.autoTradeTimer -= 1.0;
@@ -283,6 +284,7 @@ function stepSimulation(deltaTime) {
                 needed -= premiumConsumed;
                 if (premiumConsumed > 0) {
                     fRes.gold += premiumConsumed * 1;
+                    if (window.MatchStats) window.MatchStats.recordLuxuryConsumed(fac, "premium_food", premiumConsumed, premiumConsumed * 1);
                     if (keep) {
                         spawnFloatingText("+" + premiumConsumed + " Gold", keep.x, keep.y + 4.0, keep.z, 0xffd700);
                     }
@@ -292,6 +294,7 @@ function stepSimulation(deltaTime) {
                 if (brewConsumed > 0) {
                     fRes.brew -= brewConsumed;
                     fRes.gold += brewConsumed * 4;
+                    if (window.MatchStats) window.MatchStats.recordLuxuryConsumed(fac, "brew", brewConsumed, brewConsumed * 4);
                     if (keep) {
                         spawnFloatingText("+" + (brewConsumed * 4) + " Gold (Brew)", keep.x, keep.y + 4.5, keep.z, 0xffd700);
                     }
@@ -300,6 +303,7 @@ function stepSimulation(deltaTime) {
                 if (furnConsumed > 0) {
                     fRes.furniture -= furnConsumed;
                     fRes.gold += furnConsumed * 7;
+                    if (window.MatchStats) window.MatchStats.recordLuxuryConsumed(fac, "furniture", furnConsumed, furnConsumed * 7);
                     if (keep) {
                         spawnFloatingText("+" + (furnConsumed * 7) + " Gold (Furn)", keep.x, keep.y + 5.0, keep.z, 0xffd700);
                     }
@@ -308,6 +312,7 @@ function stepSimulation(deltaTime) {
                 if (gemConsumed > 0) {
                     fRes.gem -= gemConsumed;
                     fRes.gold += gemConsumed * 121;
+                    if (window.MatchStats) window.MatchStats.recordLuxuryConsumed(fac, "gem", gemConsumed, gemConsumed * 121);
                     if (keep) {
                         spawnFloatingText("+" + (gemConsumed * 121) + " Gold (Gem)", keep.x, keep.y + 5.5, keep.z, 0x00ffff);
                     }
@@ -316,6 +321,7 @@ function stepSimulation(deltaTime) {
                 if (waresConsumed > 0) {
                     fRes.fine_wares -= waresConsumed;
                     fRes.gold += waresConsumed * 10;
+                    if (window.MatchStats) window.MatchStats.recordLuxuryConsumed(fac, "fine_wares", waresConsumed, waresConsumed * 10);
                     if (keep) {
                         spawnFloatingText("+" + (waresConsumed * 10) + " Gold (Wares)", keep.x, keep.y + 6.0, keep.z, 0xe0e0e0);
                     }
@@ -356,6 +362,7 @@ function stepSimulation(deltaTime) {
                             target.healCooldown = 10.0;
                             spawnFloatingText("-" + dmgAmount + " Starved", target.x, target.y + (target.height || 1) + 0.5, target.z, 0xff0000);
                             if (target.health <= 0 && target.state !== "dead") {
+                                if (window.MatchStats) window.MatchStats.recordAttritionalDeath(target.faction, "starvation");
                                 triggerDeath(target, null);
                             }
                         }
@@ -394,6 +401,7 @@ function stepSimulation(deltaTime) {
                         }
                         if (fRes.gold > 0) {
                             fRes.gold -= 1;
+                            if (window.MatchStats) window.MatchStats.recordGoldSpent(pop.faction, "homeless", 1);
                             if (!drawEntity.isSimHidden) {
                                 spawnFloatingText("-1 Gold (Homeless)", drawEntity.x, drawEntity.y + (drawEntity.height || 1) + 0.5, drawEntity.z, 0xff0000);
                             }
@@ -406,6 +414,7 @@ function stepSimulation(deltaTime) {
                                 spawnFloatingText("-" + dmg + " Homeless HP", drawEntity.x, drawEntity.y + (drawEntity.height || 1) + 0.5, drawEntity.z, 0xff0000);
                             }
                             if (drawEntity.health <= 0 && drawEntity.state !== "dead") {
+                                if (window.MatchStats) window.MatchStats.recordAttritionalDeath(drawEntity.faction, "homeless");
                                 triggerDeath(drawEntity, null);
                             }
                         }
@@ -1127,7 +1136,10 @@ function dealDamage(attacker, victim, amount) {
         }
     }
     const finalDamage = Math.max(amount - victim.armor, 0);
+    const prevHealth = victim.health;
     victim.health = Math.max(victim.health - finalDamage, 0);
+    const actualDamage = Math.max(0, prevHealth - victim.health);
+    if (actualDamage > 0 && window.MatchStats) window.MatchStats.recordDamage(attacker, victim, actualDamage);
     if (finalDamage > 0) victim.healCooldown = 10.0;
     if (showDamageIndicators) {
         spawnFloatingText("-" + finalDamage + " HP", victim.x, victim.y + (victim.height || 1) + 0.5, victim.z, attacker ? getFactionColorHex(attacker.faction) : 0xd32f2f);
@@ -1176,6 +1188,7 @@ function triggerDeath(victim, killer) {
     if (victim.type === "wall_column" || victim.type === "gatehouse" || victim.type === "keep" || victim.type === "wall_ramp" || victim.type === "tower_tile") {
         window.__raycastStructuresDirty = true;
     }
+    if (window.MatchStats) window.MatchStats.recordDeath(victim, killer);
     victim.state = "dead";
     if (typeof playSfxAt === "function") {
         if (!victim.isPlanned && victim.baseSpeed === 0 && victim.type !== "tree" && victim.type !== "tower_tile") {
@@ -1279,6 +1292,7 @@ function triggerDeath(victim, killer) {
     if (victim.type === "tree" && killer && killer.type === "king") {
         if (isEconomyFaction(killer.faction)) {
             getFactionResources(killer.faction).wood += 20;
+            if (window.MatchStats) window.MatchStats.recordResourceProduced(killer.faction, "wood", 20);
             spawnFloatingText("+20 Wood", victim.x, victim.y + 2.0, victim.z, 0x00ff00);
             if (killer.faction === localFaction) window.uiNeedsUpdate = true;
         }
@@ -1329,6 +1343,7 @@ function eliminateFaction(fac) {
     const slot = window.matchConfig.slots[fac];
     if (!slot || slot.eliminated) return;
     slot.eliminated = true;
+    if (window.MatchStats) window.MatchStats.recordEliminated(fac, globalGameTime);
 
     // Safely defeat all remaining entities of the eliminated faction without splicing entities mid-loop
     for (let i = 0; i < entities.length; i++) {
@@ -1888,6 +1903,7 @@ window.tradeMarket = function(event, item, action, overrideMultiplier = null, fa
                 }
                 b.inventory[item] = (b.inventory[item] || 0) + toBuy;
             }
+            if (window.MatchStats) window.MatchStats.recordMarketTrade(ownerFac, "buy", item, toBuy, toBuy * price.buy);
             if (shouldLog) {
                 showStatusLog(`Bought ${toBuy} ${item} for ${toBuy * price.buy}g`);
                 if (typeof playSfx === "function") playSfx("coin");
@@ -1927,6 +1943,7 @@ window.tradeMarket = function(event, item, action, overrideMultiplier = null, fa
                 });
             }
             fRes.gold += toSell * price.sell;
+            if (window.MatchStats) window.MatchStats.recordMarketTrade(ownerFac, "sell", item, toSell, toSell * price.sell);
             if (shouldLog) {
                 showStatusLog(`Sold ${toSell} ${item} for ${toSell * price.sell}g`);
                 if (typeof playSfx === "function") playSfx("coin");

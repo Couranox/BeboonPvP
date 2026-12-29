@@ -36,7 +36,9 @@ function processSoldierQueue(activePeasants) {
             } else {
                 sq.shift();
                 if (isEconomyFaction(faction)) {
-                    getFactionResources(faction).gold += (order.goldCost || 0);
+                    const refundGold = order.goldCost || 0;
+                    getFactionResources(faction).gold += refundGold;
+                    if (refundGold > 0 && window.MatchStats) window.MatchStats.recordGoldRefunded(faction, "training", refundGold);
                 }
             }
         }
@@ -137,6 +139,7 @@ function convertPeasantToSiegeUnit(peasant, shop) {
                     const fRes = getFactionResources(shop.faction);
                     const refundCost = SIEGE_UNIT_COSTS[order.type] || { gold: 0, wood: 0, iron: 0 };
                     fRes.gold += refundCost.gold;
+                    if (refundCost.gold > 0 && window.MatchStats) window.MatchStats.recordGoldRefunded(shop.faction, "training", refundCost.gold);
                     fRes.wood += refundCost.wood;
                     fRes.iron += refundCost.iron;
                     if (shop.faction === localFaction) {
@@ -161,6 +164,7 @@ function convertPeasantToSiegeUnit(peasant, shop) {
         const spawnY = getTerrainHeight(spawnX, spawnZ);
         let siegeTypeStr = order.type === "SiegeTower" ? "siege_tower" : ("siege_" + order.type.toLowerCase());
         let siegeEnt = createEntity(siegeTypeStr, shop.faction, spawnX, spawnZ);
+        if (window.MatchStats) window.MatchStats.recordUnitTrained(shop.faction, "siege");
         if (shop.faction === localFaction && typeof playSfxAt === "function") {
             playSfxAt("siege_trained", spawnX, spawnZ);
         }
@@ -779,11 +783,13 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                         if (drop.type === "keep") {
                             if (isEconomyFaction(farmer.faction)) {
                                 getFactionResources(farmer.faction).food += 20;
+                                if (window.MatchStats) window.MatchStats.recordResourceProduced(farmer.faction, "food", 20);
                                 spawnFloatingText("+20 Food", drop.x, drop.y + 4.0, drop.z, 0x4caf50);
                             }
                         } else if (drop.type === "loadhouse") {
                             drop.storage = drop.storage || {};
                             drop.storage.food = (drop.storage.food || 0) + 20;
+                            if (window.MatchStats) window.MatchStats.recordResourceProduced(farmer.faction, "food", 20);
                             spawnFloatingText("+20 Food", drop.x, drop.y + 3.0, drop.z, 0x4caf50);
                         }
                         farmer.payloadAmount = 0;
@@ -907,11 +913,13 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                         if (drop.type === "keep") {
                             if (isEconomyFaction(woodcutter.faction)) {
                                 getFactionResources(woodcutter.faction).wood += 20;
+                                if (window.MatchStats) window.MatchStats.recordResourceProduced(woodcutter.faction, "wood", 20);
                                 spawnFloatingText("+20 Wood", drop.x, drop.y + 4.0, drop.z, 0x8d6e63);
                             }
                         } else {
                             if (!drop.storage) drop.storage = { wood: 0, stone: 0, gold: 0, iron: 0, food: 0, luxury: 0 };
                             drop.storage.wood += 20;
+                            if (window.MatchStats) window.MatchStats.recordResourceProduced(woodcutter.faction, "wood", 20);
                             spawnFloatingText("+20 Wood", drop.x, drop.y + 3.0, drop.z, 0x8d6e63);
                         }
                         woodcutter.payloadAmount = 0;
@@ -1012,11 +1020,13 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                         if (drop.type === "keep") {
                             if (isEconomyFaction(trans.faction)) {
                                 getFactionResources(trans.faction)[mType] += 20;
+                                if (window.MatchStats) window.MatchStats.recordResourceProduced(trans.faction, mType, 20);
                                 spawnFloatingText("+20 " + mType.toUpperCase(), drop.x, drop.y + 4.0, drop.z, mType === "gold" ? 0xffeb3b : (mType === "iron" ? 0x9e9e9e : 0x78909c));
                             }
                         } else if (drop.type === "loadhouse") {
                             drop.storage = drop.storage || {};
                             drop.storage[mType] = (drop.storage[mType] || 0) + 20;
+                            if (window.MatchStats) window.MatchStats.recordResourceProduced(trans.faction, mType, 20);
                             spawnFloatingText("+20 " + mType.toUpperCase(), drop.x, drop.y + 3.0, drop.z, mType === "gold" ? 0xffeb3b : (mType === "iron" ? 0x9e9e9e : 0x78909c));
                         }
                         trans.payloadAmount = 0;
@@ -1241,6 +1251,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                                 }
                                 drop.storage = drop.storage || {};
                                 drop.storage[storageKey] = (drop.storage[storageKey] || 0) + yieldAmt;
+                                if (window.MatchStats) window.MatchStats.recordLuxuryProduced(worker.faction, storageKey, yieldAmt);
                                 spawnFloatingText("+" + yieldAmt + " " + worker.craftedItem, drop.x, drop.y + 3.0, drop.z, floatColor);
                             } else if (drop.type === "keep") {
                                 if (isEconomyFaction(worker.faction)) {
@@ -1250,6 +1261,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                                     else if (isGem) fRes.gem = (fRes.gem || 0) + yieldAmt;
                                     else if (isFineWares) fRes.fine_wares = (fRes.fine_wares || 0) + yieldAmt;
                                     else fRes.premium_food += yieldAmt;
+                                    if (window.MatchStats) window.MatchStats.recordLuxuryProduced(worker.faction, storageKey, yieldAmt);
                                 }
                                 spawnFloatingText("+" + yieldAmt + " " + worker.craftedItem, drop.x, drop.y + 3.0, drop.z, floatColor);
                             }
@@ -1266,9 +1278,11 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                             }
                             if (drop.type === "barracks") {
                                 drop.inventory[worker.craftedItem] = (drop.inventory[worker.craftedItem] || 0) + 1;
+                                if (window.MatchStats) window.MatchStats.recordGearProduced(worker.faction, worker.craftedItem, 1);
                             } else if (drop.type === "loadhouse") {
                                 drop.storage = drop.storage || {};
                                 drop.storage[worker.craftedItem] = (drop.storage[worker.craftedItem] || 0) + 1;
+                                if (window.MatchStats) window.MatchStats.recordGearProduced(worker.faction, worker.craftedItem, 1);
                             }
                             spawnFloatingText("+1 " + worker.craftedItem, drop.x, drop.y + 3.0, drop.z, 0xd4af37);
                         }
@@ -1881,6 +1895,7 @@ window.trainMercenary = function(weapon, event, faction) {
             break;
         }
         fRes.gold -= goldCost;
+        if (window.MatchStats) window.MatchStats.recordGoldSpent(ownerFac, "training", goldCost);
         soldierTrainingQueue[ownerFac].push({
             weapon: weapon,
             armors: [],
@@ -2001,6 +2016,7 @@ window.trainUnitFromSelectedBarracks = function(weapon, event, faction) {
         if (missingHorse) break;
         
         fRes.gold -= goldCost;
+        if (window.MatchStats) window.MatchStats.recordGoldSpent(ownerFac, "training", goldCost);
         b.inventory[weapon]--;
         finalArmors.forEach(aKey => b.inventory[aKey]--);
         soldierTrainingQueue[ownerFac].push({
@@ -2030,6 +2046,7 @@ window.cancelMilitaryQueue = function(faction) {
     const fRes = getFactionResources(ownerFac);
     queue.forEach(item => {
         fRes.gold += item.goldCost;
+        if (item.goldCost > 0 && window.MatchStats) window.MatchStats.recordGoldRefunded(ownerFac, "training", item.goldCost);
         const b = entities.find(e => e.id === item.barracksId);
         if (b && b.type === "barracks") {
             b.inventory[item.weapon] = (b.inventory[item.weapon] || 0) + 1;
@@ -2095,6 +2112,7 @@ window.cancelSiegeQueue = function(faction) {
         const cost = SIEGE_UNIT_COSTS[item.type];
         if (cost) {
             fRes.gold += cost.gold;
+            if (cost.gold > 0 && window.MatchStats) window.MatchStats.recordGoldRefunded(ownerFac, "training", cost.gold);
             fRes.wood += cost.wood;
             fRes.iron += cost.iron;
         }
@@ -2145,6 +2163,7 @@ window.trainSiegeUnitFromSelectedShop = function(type, event, faction) {
         if (fRes.wood < cost.wood) { if (i === 0 && ownerFac === localFaction) { showStatusLog("Missing Wood! Required: " + cost.wood); if (typeof playSfx === "function") playSfx("ui_error"); } break; }
         if (fRes.iron < cost.iron) { if (i === 0 && ownerFac === localFaction) { showStatusLog("Missing Iron! Required: " + cost.iron); if (typeof playSfx === "function") playSfx("ui_error"); } break; }
         fRes.gold -= cost.gold;
+        if (window.MatchStats) window.MatchStats.recordGoldSpent(ownerFac, "training", cost.gold);
         fRes.wood -= cost.wood;
         fRes.iron -= cost.iron;
         siegeTrainingQueue[ownerFac].push({
@@ -2353,6 +2372,10 @@ function convertPeasantToSoldier(peasant, barracks) {
         peasant.isAggro = true;
     }
     applyEquipmentStats(peasant, config);
+    if (window.MatchStats) {
+        const isMerc = window.MatchStats.isMercenaryWeapon(config.weapon);
+        window.MatchStats.recordUnitTrained(peasant.faction, isMerc ? "mercenary" : "soldier");
+    }
     if (config.weapon === "Spy") {
         peasant.isDisguised = true;
         peasant.disguiseTimer = 0;
@@ -2414,6 +2437,7 @@ window.disbandSelectedUnits = function(faction) {
 };
 
 function performDisband(ent) {
+    if (window.MatchStats) window.MatchStats.recordUnitDisbanded(ent.faction);
     const pct = ent.health / ent.maxHealth;
     const config = { weapon: ent.weapon, armors: [...(ent.armors || [])], hasHorse: ent.hasHorse };
     const disbandGoods = (config.weapon || config.armors.length > 0 || config.hasHorse) ? config : null;

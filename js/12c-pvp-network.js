@@ -42,7 +42,7 @@ const PVP_PRESETS = {
     }
 };
 
-const PVP_BUILD_ID = "ksvp-2v2-2026-12-v5";
+const PVP_BUILD_ID = "ksvp-2v2-2026-12-v6";
 const PVP_GUEST_KEYS = ["p2", "p3", "p4"];
 
 function computeTerrainChecksum() {
@@ -638,6 +638,128 @@ const PvpNetwork = (function() {
 
     let currentPresetKey = "standard";
     let _pvpCustomPlacementSlot = "red";
+    let hostReady = false;
+    let localGuestReady = false;
+    let overrideReady = false;
+    let countdownActive = false;
+    let countdownSeq = 0;
+    let countdownTimers = [];
+    let countdownFadeTimer = null;
+
+    function _playUiTone(id) {
+        if (typeof playSfx === "function") playSfx(id);
+    }
+
+    function _clearCountdownTimers() {
+        for (let i = 0; i < countdownTimers.length; i++) {
+            clearTimeout(countdownTimers[i]);
+        }
+        countdownTimers.length = 0;
+    }
+
+    function _hideCountdownOverlay() {
+        if (countdownFadeTimer) {
+            clearTimeout(countdownFadeTimer);
+            countdownFadeTimer = null;
+        }
+        const ov = document.getElementById("pvp-countdown-overlay");
+        if (ov) ov.style.display = "none";
+    }
+
+    function _showCountdownOverlay(val, subtitleText, canCancel) {
+        if (countdownFadeTimer) {
+            clearTimeout(countdownFadeTimer);
+            countdownFadeTimer = null;
+        }
+        const ov = document.getElementById("pvp-countdown-overlay");
+        const sub = document.getElementById("pvp-countdown-subtitle");
+        const num = document.getElementById("pvp-countdown-number");
+        const cancelBtn = document.getElementById("btn-pvp-countdown-cancel");
+        if (sub && subtitleText) sub.innerText = subtitleText;
+        if (num) {
+            const isGo = (val === "FIGHT!" || val === 0);
+            num.innerText = isGo ? "FIGHT!" : String(val);
+            num.classList.toggle("is-go", isGo);
+            num.classList.remove("is-pop");
+            void num.offsetWidth;
+            num.classList.add("is-pop");
+        }
+        if (cancelBtn) cancelBtn.style.display = canCancel ? "inline-block" : "none";
+        if (ov) ov.style.display = "flex";
+    }
+
+    function _cancelCountdown(reason, broadcast) {
+        const wasActive = countdownActive;
+        _clearCountdownTimers();
+        countdownActive = false;
+        countdownSeq++;
+        _hideCountdownOverlay();
+        if (broadcast && role === "host" && isAnyConnected()) {
+            sendPacket({ kind: "countdown_cancel", seq: countdownSeq, reason: reason || "Countdown cancelled." });
+        }
+        if (wasActive && reason) {
+            _playUiTone("ui_error");
+            if (role === "host") updateHostLobbyState(reason);
+            else setLobbyStatus(reason, "info");
+        } else if (role === "host" && wasActive) {
+            updateHostLobbyState();
+        }
+    }
+
+    function _syncReadyButton(btnId, isReady, disabled) {
+        const btn = document.getElementById(btnId);
+        if (!btn) return;
+        btn.disabled = Boolean(disabled);
+        btn.classList.toggle("is-ready", Boolean(isReady));
+        btn.innerText = isReady ? "✓ Ready (Click to Unready)" : "Mark Ready";
+    }
+
+    function _buildReadyMap() {
+        const readyMap = { host: Boolean(hostReady) };
+        const connectedByGuest = {};
+        for (let i = 0; i < PVP_GUEST_KEYS.length; i++) {
+            const gk = PVP_GUEST_KEYS[i];
+            const link = guestLinks[gk];
+            connectedByGuest[gk] = Boolean(link);
+            readyMap[gk] = Boolean(link && link.ready);
+        }
+        return { readyMap, connectedByGuest };
+    }
+
+    function _renderReadyRoster(containerId, hostFac, requiredGuests, assignedByGuest, readyMap, connectedByGuest) {
+        const el = document.getElementById(containerId);
+        if (!el) return;
+        const req = Array.isArray(requiredGuests) ? requiredGuests : ["p2"];
+        const parts = [];
+        const makeChip = (fac, label, isConn, isReady) => {
+            const fName = (fac && typeof getFactionName === "function") ? getFactionName(fac) : "";
+            const hex = (fac && typeof getFactionCssHex === "function") ? getFactionCssHex(fac) : "#6d4c41";
+            const cls = !isConn ? "is-disconnected" : (isReady ? "is-ready" : "is-waiting");
+            const status = !isConn ? "Not Joined" : (isReady ? "✓ Ready" : "Waiting");
+            const namePart = fName ? `${fName} (${label})` : label;
+            return `<span class="pvp-ready-chip ${cls}"><span class="skirmish-swatch" style="background:${hex};margin-right:2px;width:10px;height:10px;"></span>${namePart}: ${status}</span>`;
+        };
+        parts.push(makeChip(hostFac || "red", "Host", true, Boolean(readyMap && readyMap.host)));
+        for (let i = 0; i < req.length; i++) {
+            const gk = req[i];
+            const fac = (assignedByGuest && assignedByGuest[gk]) || null;
+            const isConn = Boolean(connectedByGuest && connectedByGuest[gk]);
+            const isReady = Boolean(readyMap && readyMap[gk]);
+            parts.push(makeChip(fac, _formatGuestLabel(gk), isConn, isReady));
+        }
+        el.innerHTML = parts.join("");
+    }
+
+    function _resetReadyOnRuleChange() {
+        if (countdownActive) {
+            _cancelCountdown("Settings changed — countdown cancelled.", true);
+        }
+        hostReady = false;
+        _syncReadyButton("btn-pvp-host-ready", false, false);
+        for (const k in guestLinks) {
+            guestLinks[k].ready = false;
+        }
+    }
 
     function generateRoomCode() {
         let out = "";
@@ -728,10 +850,13 @@ const PvpNetwork = (function() {
     }
 
     function cleanupTransports() {
+        _cancelCountdown(null, false);
         connected = false;
         transportType = null;
         pingMs = null;
         myGuestKey = "p2";
+        hostReady = false;
+        localGuestReady = false;
         guestIncomingChunks = Object.create(null);
         if (pingInterval) {
             clearInterval(pingInterval);
@@ -763,6 +888,10 @@ const PvpNetwork = (function() {
             try { manualPc.close(); } catch (_) {}
             manualPc = null;
         }
+        _syncReadyButton("btn-pvp-host-ready", false, false);
+        _syncReadyButton("btn-pvp-guest-ready", false, true);
+        const guestRoster = document.getElementById("pvp-guest-ready-roster");
+        if (guestRoster) guestRoster.innerHTML = "";
         const badgeEl = document.getElementById("pvp-guest-slot-badge");
         if (badgeEl) badgeEl.innerText = "";
         const startBtn = document.getElementById("btn-pvp-start-match");
@@ -962,6 +1091,7 @@ const PvpNetwork = (function() {
             dc: handles.dc || null,
             bcSenderId: handles.bcSenderId || null,
             pingMs: null,
+            ready: false,
             incomingChunks: Object.create(null)
         };
         guestLinks[guestKey] = entry;
@@ -982,10 +1112,14 @@ const PvpNetwork = (function() {
         updateLobbyPingPill();
         PvpLockstep.updateHudBadge(false);
         const label = _formatGuestLabel(guestKey);
+        if (countdownActive && !isGameStarted) {
+            _cancelCountdown((reason || (label + " disconnected.")) + " Countdown cancelled.", true);
+        }
         if (isGameStarted && gameDifficulty === "pvp" && !isGameOver) {
             if (typeof showStatusLog === "function") showStatusLog(reason || (label + " disconnected."));
         } else {
             updateHostLobbyState(reason || (label + " disconnected."));
+            broadcastLobbyConfig();
         }
     }
 
@@ -993,6 +1127,7 @@ const PvpNetwork = (function() {
         if (connected) return;
         connected = true;
         transportType = viaType;
+        localGuestReady = false;
         guestIncomingChunks = Object.create(null);
 
         if (viaType !== "broadcast" && bcChannel) {
@@ -1005,7 +1140,8 @@ const PvpNetwork = (function() {
         }
 
         const viaLabel = viaType === "broadcast" ? "Local Tab Link" : (viaType === "manual-webrtc" ? "Direct WebRTC" : "Online P2P");
-        setLobbyStatus("Connected to Host via " + viaLabel + "! Waiting for Host to start match...", "ok");
+        setLobbyStatus("Connected to Host via " + viaLabel + "! Click Mark Ready when set.", "ok");
+        _syncReadyButton("btn-pvp-guest-ready", false, false);
         _ensurePingTimer();
         sendPacket({ kind: "hello", buildId: PVP_BUILD_ID, terrainHash: computeTerrainChecksum() });
         sendPacket({ kind: "ping", ts: performance.now() });
@@ -1014,7 +1150,10 @@ const PvpNetwork = (function() {
 
     function onGuestDisconnected(reason) {
         if (!connected && !isGameStarted) return;
+        _cancelCountdown(null, false);
         connected = false;
+        localGuestReady = false;
+        _syncReadyButton("btn-pvp-guest-ready", false, true);
         if (pingInterval) {
             clearInterval(pingInterval);
             pingInterval = null;
@@ -1068,6 +1207,41 @@ const PvpNetwork = (function() {
                 }
                 break;
             }
+            case "set_ready":
+                if (role === "host" && fromGuestKey && guestLinks[fromGuestKey]) {
+                    const nextReady = Boolean(msg.ready);
+                    const changed = guestLinks[fromGuestKey].ready !== nextReady;
+                    guestLinks[fromGuestKey].ready = nextReady;
+                    if (changed && nextReady) _playUiTone("ready_chime");
+                    if (countdownActive && !nextReady && !overrideReady) {
+                        _cancelCountdown(_formatGuestLabel(fromGuestKey) + " unreadied — countdown cancelled.", true);
+                    }
+                    broadcastLobbyConfig();
+                }
+                break;
+            case "countdown_start":
+                if (role === "guest") {
+                    const assignedFac = (msg.assignedByGuest && msg.assignedByGuest[myGuestKey]) || null;
+                    const teamNum = assignedFac && ((msg.teamByFaction && msg.teamByFaction[assignedFac]) || (typeof FACTION_META !== "undefined" && FACTION_META[assignedFac] ? FACTION_META[assignedFac].team : 1));
+                    const subTxt = assignedFac && typeof getFactionName === "function"
+                        ? `Starting as ${getFactionName(assignedFac)} (Team ${teamNum})`
+                        : "Match Starting!";
+                    countdownActive = true;
+                    _showCountdownOverlay(msg.value || 3, subTxt, false);
+                    _playUiTone("countdown_3");
+                }
+                break;
+            case "countdown_tick":
+                if (role === "guest" && (msg.value === 2 || msg.value === 1)) {
+                    _showCountdownOverlay(msg.value, null, false);
+                    _playUiTone(msg.value === 2 ? "countdown_2" : "countdown_1");
+                }
+                break;
+            case "countdown_cancel":
+                if (role === "guest") {
+                    _cancelCountdown(msg.reason || "Countdown cancelled by Host.", false);
+                }
+                break;
             case "lobby_config":
                 if (role === "guest") {
                     const guestSummary = document.getElementById("pvp-guest-rules-summary");
@@ -1084,6 +1258,18 @@ const PvpNetwork = (function() {
                         } else {
                             badgeEl.innerText = "";
                         }
+                    }
+                    if (msg.readyMap) {
+                        localGuestReady = Boolean(msg.readyMap[myGuestKey]);
+                        _syncReadyButton("btn-pvp-guest-ready", localGuestReady, !connected);
+                        _renderReadyRoster(
+                            "pvp-guest-ready-roster",
+                            msg.hostFaction || "red",
+                            msg.requiredGuests || ["p2"],
+                            msg.assignedByGuest || { p2: "blue" },
+                            msg.readyMap,
+                            msg.connectedByGuest || {}
+                        );
                     }
                 }
                 break;
@@ -1285,6 +1471,10 @@ const PvpNetwork = (function() {
     function updateHostLobbyState(statusOverride) {
         if (role !== "host") return;
         const cfg = readHostLobbyConfig();
+        const { readyMap, connectedByGuest } = _buildReadyMap();
+        _renderReadyRoster("pvp-host-ready-roster", cfg.hostFaction, cfg.requiredGuests, cfg.assignedByGuest, readyMap, connectedByGuest);
+        _syncReadyButton("btn-pvp-host-ready", hostReady, false);
+
         const warnEl = document.getElementById("pvp-2v2-slot-warning");
         if (warnEl) {
             if (cfg.matchFormat === "2v2" && cfg.validationError) {
@@ -1295,17 +1485,33 @@ const PvpNetwork = (function() {
             }
         }
         const missingGuests = cfg.requiredGuests.filter(k => !guestLinks[k]);
-        const readyCount = cfg.requiredGuests.length - missingGuests.length;
+        const joinedCount = cfg.requiredGuests.length - missingGuests.length;
         const totalReq = cfg.requiredGuests.length;
+        const unreadyList = [];
+        if (!hostReady) unreadyList.push("Host");
+        for (let i = 0; i < cfg.requiredGuests.length; i++) {
+            const gk = cfg.requiredGuests[i];
+            if (guestLinks[gk] && !guestLinks[gk].ready) unreadyList.push(_formatGuestLabel(gk));
+        }
+
         const startBtn = document.getElementById("btn-pvp-start-match");
         if (startBtn) {
-            if (cfg.validationError) {
+            if (countdownActive) {
+                startBtn.disabled = false;
+                startBtn.innerText = "Cancel Countdown";
+            } else if (cfg.validationError) {
                 startBtn.disabled = true;
                 startBtn.innerText = "Fix Slot Assignments to Start";
             } else if (missingGuests.length > 0) {
                 startBtn.disabled = true;
                 const waitStr = missingGuests.map(_formatGuestLabel).join(", ");
-                startBtn.innerText = `Start PvP Match (${readyCount}/${totalReq} Ready — Waiting for ${waitStr}...)`;
+                startBtn.innerText = `Start PvP Match (${joinedCount}/${totalReq} Joined — Waiting for ${waitStr}...)`;
+            } else if (unreadyList.length > 0 && !overrideReady) {
+                startBtn.disabled = true;
+                startBtn.innerText = `Waiting for Ready: ${unreadyList.join(", ")}`;
+            } else if (unreadyList.length > 0 && overrideReady) {
+                startBtn.disabled = false;
+                startBtn.innerHTML = getIconSVG("swords_crossed") + " Launch Match Now (Override)";
             } else {
                 startBtn.disabled = false;
                 startBtn.innerHTML = getIconSVG("swords_crossed") + (cfg.matchFormat === "2v2" ? " Start 2v2 PvP Match!" : " Start PvP Match!");
@@ -1313,11 +1519,19 @@ const PvpNetwork = (function() {
         }
         if (statusOverride) {
             setLobbyStatus(statusOverride, "error");
+        } else if (countdownActive) {
+            setLobbyStatus("Match starting in countdown...", "ok");
         } else if (totalReq > 0 && missingGuests.length === 0) {
-            setLobbyStatus(`All ${totalReq} guest(s) connected! Ready to start match.`, "ok");
-        } else if (readyCount > 0) {
+            if (unreadyList.length === 0) {
+                setLobbyStatus("All players READY! Launch when set.", "ok");
+            } else if (overrideReady) {
+                setLobbyStatus("Override enabled — ready to launch regardless of READY state.", "info");
+            } else {
+                setLobbyStatus(`All ${totalReq} guest(s) connected. Waiting for READY: ${unreadyList.join(", ")}.`, "info");
+            }
+        } else if (joinedCount > 0) {
             const waitStr = missingGuests.map(_formatGuestLabel).join(", ");
-            setLobbyStatus(`${readyCount}/${totalReq} guest(s) connected. Waiting for ${waitStr}...`, "info");
+            setLobbyStatus(`${joinedCount}/${totalReq} guest(s) connected. Waiting for ${waitStr}...`, "info");
         } else if (roomCode) {
             setLobbyStatus(`Room Created! Share code ${roomCode} with your friend(s).`, "info");
         }
@@ -1328,12 +1542,17 @@ const PvpNetwork = (function() {
         updateHostLobbyState();
         if (!isAnyConnected()) return;
         const cfg = readHostLobbyConfig();
+        const { readyMap, connectedByGuest } = _buildReadyMap();
         sendPacket({
             kind: "lobby_config",
             matchFormat: cfg.matchFormat,
             summary: cfg.summary,
+            hostFaction: cfg.hostFaction,
+            requiredGuests: cfg.requiredGuests,
             assignedByGuest: cfg.assignedByGuest,
-            teamByFaction: cfg.teamByFaction
+            teamByFaction: cfg.teamByFaction,
+            readyMap: readyMap,
+            connectedByGuest: connectedByGuest
         });
     }
 
@@ -1744,6 +1963,8 @@ const PvpNetwork = (function() {
     }
 
     function launchPvpMatch(startPayload) {
+        _clearCountdownTimers();
+        countdownActive = false;
         const lobbyModal = document.getElementById("pvp-lobby-modal");
         if (lobbyModal) lobbyModal.style.display = "none";
         const startScreen = document.getElementById("start-screen");
@@ -1769,12 +1990,21 @@ const PvpNetwork = (function() {
         );
 
         if (typeof startPayload.terrainHash === "number" && computeTerrainChecksum() !== startPayload.terrainHash) {
+            _hideCountdownOverlay();
             onGuestDisconnected("Host map checksum mismatch! Refresh and reconnect.");
             return;
         }
 
         const humans = startPayload.humanFactions || ["red", "blue"];
         const hostFac = startPayload.hostFaction || "red";
+        window.__pvpRoleLabels = {};
+        window.__pvpRoleLabels[hostFac] = "Host";
+        if (startPayload.assignedByGuest) {
+            for (const gk in startPayload.assignedByGuest) {
+                const gFac = startPayload.assignedByGuest[gk];
+                if (gFac) window.__pvpRoleLabels[gFac] = "Player " + gk.slice(1);
+            }
+        }
         PvpLockstep.startSession(humans, hostFac);
         isGameStarted = true;
         startMusic();
@@ -1786,10 +2016,13 @@ const PvpNetwork = (function() {
         if (typeof showStatusLog === "function") {
             showStatusLog(`PvP Match Started! You command the ${fName} Kingdom (Team ${tNum}).`);
         }
+
+        _showCountdownOverlay("FIGHT!", `${fName} Kingdom (Team ${tNum})`, false);
+        _playUiTone("countdown_go");
+        countdownFadeTimer = setTimeout(_hideCountdownOverlay, 650);
     }
 
-    function hostStartMatch() {
-        if (role !== "host") return;
+    function _executeHostMatchLaunch() {
         const cfg = readHostLobbyConfig();
         if (cfg.validationError) {
             setLobbyStatus(cfg.validationError, "error");
@@ -1829,6 +2062,14 @@ const PvpNetwork = (function() {
         };
         sendPacket(payload);
 
+        window.__pvpRoleLabels = {};
+        window.__pvpRoleLabels[cfg.hostFaction] = "Host";
+        if (cfg.assignedByGuest) {
+            for (const gk in cfg.assignedByGuest) {
+                const gFac = cfg.assignedByGuest[gk];
+                if (gFac) window.__pvpRoleLabels[gFac] = "Player " + gk.slice(1);
+            }
+        }
         PvpLockstep.startSession(cfg.humanFactions, cfg.hostFaction);
         isGameStarted = true;
         startMusic();
@@ -1840,6 +2081,78 @@ const PvpNetwork = (function() {
         if (typeof showStatusLog === "function") {
             showStatusLog(`PvP Match Started! You command the ${fName} Kingdom (Team ${tNum}).`);
         }
+
+        _showCountdownOverlay("FIGHT!", `${fName} Kingdom (Team ${tNum})`, false);
+        _playUiTone("countdown_go");
+        countdownFadeTimer = setTimeout(_hideCountdownOverlay, 650);
+    }
+
+    function hostStartMatch() {
+        if (role !== "host") return;
+        if (countdownActive) {
+            _cancelCountdown("Countdown cancelled by Host.", true);
+            return;
+        }
+        const cfg = readHostLobbyConfig();
+        if (cfg.validationError) {
+            setLobbyStatus(cfg.validationError, "error");
+            return;
+        }
+        const missingGuests = cfg.requiredGuests.filter(k => !guestLinks[k]);
+        if (missingGuests.length > 0) {
+            setLobbyStatus("Waiting for " + missingGuests.map(_formatGuestLabel).join(", ") + " to join!", "error");
+            return;
+        }
+        const unreadyList = [];
+        if (!hostReady) unreadyList.push("Host");
+        for (let i = 0; i < cfg.requiredGuests.length; i++) {
+            const gk = cfg.requiredGuests[i];
+            if (guestLinks[gk] && !guestLinks[gk].ready) unreadyList.push(_formatGuestLabel(gk));
+        }
+        if (unreadyList.length > 0 && !overrideReady) {
+            _playUiTone("ui_error");
+            setLobbyStatus("Waiting for READY: " + unreadyList.join(", ") + " (or enable Override).", "error");
+            return;
+        }
+
+        // Synchronized 3-2-1 countdown with ascending chimes
+        _clearCountdownTimers();
+        countdownActive = true;
+        const seq = ++countdownSeq;
+        const fName = (typeof getFactionName === "function") ? getFactionName(cfg.hostFaction) : cfg.hostFaction;
+        const tNum = cfg.teamByFaction[cfg.hostFaction] || 1;
+        updateHostLobbyState();
+        _showCountdownOverlay(3, `Starting as ${fName} (Team ${tNum})`, true);
+        _playUiTone("countdown_3");
+        sendPacket({
+            kind: "countdown_start",
+            seq: seq,
+            value: 3,
+            assignedByGuest: cfg.assignedByGuest,
+            hostFaction: cfg.hostFaction,
+            teamByFaction: cfg.teamByFaction
+        });
+
+        countdownTimers.push(setTimeout(() => {
+            if (!countdownActive || seq !== countdownSeq) return;
+            _showCountdownOverlay(2, null, true);
+            _playUiTone("countdown_2");
+            sendPacket({ kind: "countdown_tick", seq: seq, value: 2 });
+        }, 1000));
+
+        countdownTimers.push(setTimeout(() => {
+            if (!countdownActive || seq !== countdownSeq) return;
+            _showCountdownOverlay(1, null, true);
+            _playUiTone("countdown_1");
+            sendPacket({ kind: "countdown_tick", seq: seq, value: 1 });
+        }, 2000));
+
+        countdownTimers.push(setTimeout(() => {
+            if (!countdownActive || seq !== countdownSeq) return;
+            _clearCountdownTimers();
+            countdownActive = false;
+            _executeHostMatchLaunch();
+        }, 3000));
     }
 
     // --- 4. UI WIRING FOR LOBBY MODAL ---
@@ -2001,7 +2314,48 @@ const PvpNetwork = (function() {
                 currentPresetKey = e.target.value;
                 const customBox = document.getElementById("pvp-custom-resources");
                 if (customBox) customBox.style.display = currentPresetKey === "custom" ? "grid" : "none";
+                _resetReadyOnRuleChange();
                 broadcastLobbyConfig();
+            });
+        }
+
+        const btnHostReady = document.getElementById("btn-pvp-host-ready");
+        if (btnHostReady) {
+            btnHostReady.addEventListener("click", () => {
+                hostReady = !hostReady;
+                if (hostReady) _playUiTone("ready_chime");
+                if (!hostReady && countdownActive && !overrideReady) {
+                    _cancelCountdown("Host unreadied — countdown cancelled.", true);
+                }
+                broadcastLobbyConfig();
+            });
+        }
+
+        const overrideChk = document.getElementById("pvp-override-ready");
+        if (overrideChk) {
+            overrideChk.addEventListener("change", (e) => {
+                overrideReady = Boolean(e.target.checked);
+                updateHostLobbyState();
+            });
+        }
+
+        const btnGuestReady = document.getElementById("btn-pvp-guest-ready");
+        if (btnGuestReady) {
+            btnGuestReady.addEventListener("click", () => {
+                if (role !== "guest" || !connected) return;
+                localGuestReady = !localGuestReady;
+                if (localGuestReady) _playUiTone("ready_chime");
+                _syncReadyButton("btn-pvp-guest-ready", localGuestReady, false);
+                sendPacket({ kind: "set_ready", ready: localGuestReady });
+            });
+        }
+
+        const btnCancelCountdown = document.getElementById("btn-pvp-countdown-cancel");
+        if (btnCancelCountdown) {
+            btnCancelCountdown.addEventListener("click", () => {
+                if (role === "host" && countdownActive) {
+                    _cancelCountdown("Countdown cancelled by Host.", true);
+                }
             });
         }
 
@@ -2019,6 +2373,7 @@ const PvpNetwork = (function() {
                 pvpSeedInput.value = formatMapCode("custom", parsed.seed, spec, is2v2);
             }
             _renderPvpCustomPreview(spec);
+            _resetReadyOnRuleChange();
             broadcastLobbyConfig();
         };
 
@@ -2034,6 +2389,7 @@ const PvpNetwork = (function() {
                     pvpSeedInput.value = formatMapCode(mode, parsed.seed, spec, is2v2);
                 }
                 if (mode === "custom") _renderPvpCustomPreview(spec);
+                _resetReadyOnRuleChange();
                 broadcastLobbyConfig();
             });
         }
@@ -2052,6 +2408,7 @@ const PvpNetwork = (function() {
                         }
                     });
                 }
+                _resetReadyOnRuleChange();
                 broadcastLobbyConfig();
             });
         });
@@ -2067,6 +2424,7 @@ const PvpNetwork = (function() {
                     if (parsed.isCustom) pvpSeedInput.value = formatMapCode(mode, parsed.seed, spec, is2v2);
                 }
                 if (mode === "custom") _renderPvpCustomPreview(spec);
+                _resetReadyOnRuleChange();
                 broadcastLobbyConfig();
             });
         }

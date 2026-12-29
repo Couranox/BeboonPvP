@@ -1735,11 +1735,398 @@ function onWindowResize() {
     renderer.setSize(window.innerWidth, window.innerHeight);
 }
 // --- GAME OVER LOGIC ---
+let _currentStatsTab = "overview";
+let _endGameUiBound = false;
+
+function _escapeHtmlStats(str) {
+    return String(str)
+        .split("&").join("&amp;")
+        .split("<").join("&lt;")
+        .split(">").join("&gt;")
+        .split('"').join("&quot;");
+}
+
+function _bindEndGameUi() {
+    if (_endGameUiBound) return;
+    _endGameUiBound = true;
+    const tabsEl = document.getElementById("game-over-tabs");
+    if (tabsEl) {
+        tabsEl.addEventListener("click", (ev) => {
+            const btn = ev.target && ev.target.closest ? ev.target.closest(".go-tab-btn") : null;
+            if (!btn || !btn.dataset.statsTab) return;
+            _currentStatsTab = btn.dataset.statsTab;
+            tabsEl.querySelectorAll(".go-tab-btn").forEach(b => {
+                b.classList.toggle("active", b === btn);
+            });
+            renderEndGameStats(gameWinner, _currentStatsTab);
+        });
+    }
+    const inspectBtn = document.getElementById("btn-inspect-battlefield");
+    const showStatsBtn = document.getElementById("btn-show-match-stats");
+    const screen = document.getElementById("game-over-screen");
+    if (inspectBtn && showStatsBtn && screen) {
+        inspectBtn.addEventListener("click", () => {
+            screen.style.display = "none";
+            showStatsBtn.style.display = "block";
+        });
+        showStatsBtn.addEventListener("click", () => {
+            showStatsBtn.style.display = "none";
+            screen.style.display = "flex";
+        });
+    }
+    const copyBtn = document.getElementById("btn-copy-stats");
+    if (copyBtn) {
+        copyBtn.addEventListener("click", () => {
+            if (!window.MatchStats) return;
+            const text = window.MatchStats.formatPlainTextSummary();
+            const setCopied = () => {
+                const orig = copyBtn.textContent;
+                copyBtn.textContent = "Copied!";
+                setTimeout(() => { copyBtn.textContent = orig; }, 1600);
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(setCopied).catch(() => {
+                    const ta = document.createElement("textarea");
+                    ta.value = text;
+                    document.body.appendChild(ta);
+                    ta.select();
+                    try { document.execCommand("copy"); } catch (_) {}
+                    document.body.removeChild(ta);
+                    setCopied();
+                });
+            } else {
+                const ta = document.createElement("textarea");
+                ta.value = text;
+                document.body.appendChild(ta);
+                ta.select();
+                try { document.execCommand("copy"); } catch (_) {}
+                document.body.removeChild(ta);
+                setCopied();
+            }
+        });
+    }
+}
+
+function _buildStatsRows(tab, factions) {
+    const MS = window.MatchStats;
+    const isEcon = (f) => (typeof isEconomyFaction === "function") ? isEconomyFaction(f) : true;
+    const fmt = (n) => Math.round(n || 0).toLocaleString();
+    const econRow = (label, fn, opts) => ({
+        label: label,
+        indent: Boolean(opts && opts.indent),
+        highlight: !(opts && opts.noHighlight),
+        lowerBetter: Boolean(opts && opts.lowerBetter),
+        values: factions.map(f => isEcon(f) ? fn(f) : null),
+        format: (v) => v === null ? "—" : ((opts && opts.format) ? opts.format(v) : fmt(v))
+    });
+    const statRow = (label, fn, opts) => ({
+        label: label,
+        indent: Boolean(opts && opts.indent),
+        highlight: !(opts && opts.noHighlight),
+        lowerBetter: Boolean(opts && opts.lowerBetter),
+        values: factions.map(fn),
+        format: (v) => v === null ? "—" : ((opts && opts.format) ? opts.format(v) : fmt(v))
+    });
+    const section = (title) => ({ section: title });
+
+    const rows = [];
+    if (tab === "overview") {
+        rows.push(section("Economy"));
+        rows.push(econRow("Total Gold Earned", f => MS.getDerived(f).totalGoldEarned));
+        rows.push(econRow("Total Gold Spent", f => MS.getDerived(f).totalGoldSpent, { noHighlight: true }));
+        rows.push(econRow("Net Market Gold", f => MS.getDerived(f).netMarketGold, {
+            format: (v) => (v > 0 ? "+" : "") + fmt(v)
+        }));
+        rows.push(econRow("Raw Resources Produced", f => MS.getDerived(f).totalRawProduced));
+        rows.push(econRow("Total Goods Crafted", f => MS.getDerived(f).totalCrafted));
+
+        rows.push(section("Combat"));
+        rows.push(statRow("Enemy Units Killed", f => MS.get(f).killsTotal));
+        rows.push(statRow("Units Lost", f => MS.getDerived(f).totalUnitsLost, { lowerBetter: true }));
+        rows.push(statRow("K/D Ratio", f => MS.getDerived(f).kdRatio, {
+            format: (v) => v.toFixed(2)
+        }));
+        rows.push(statRow("Total Enemy Damage Dealt", f => MS.getDerived(f).totalEnemyDmg));
+        rows.push(statRow("Damage to Units", f => MS.get(f).dmgUnits, { indent: true }));
+        rows.push(statRow("Damage to Structures (All)", f => MS.get(f).dmgStructuresAll, { indent: true }));
+        rows.push(statRow("Damage to Non-Wall Structures", f => MS.get(f).dmgNonWallStructures, { indent: true }));
+        rows.push(statRow("Structures Destroyed (All)", f => MS.get(f).structuresDestroyedAll));
+        rows.push(statRow("Non-Wall Structures Destroyed", f => MS.get(f).structuresDestroyedNonWall, { indent: true }));
+
+        rows.push(section("Kingdom"));
+        rows.push(statRow("Peak Population", f => MS.get(f).peakPopulation));
+        rows.push(statRow("Final Population", f => MS.get(f).finalPopulation, { indent: true }));
+        rows.push(statRow("Peak Army Size", f => MS.get(f).peakArmySize));
+        rows.push(statRow("Military Units Trained", f => MS.get(f).soldiersTrained + MS.get(f).mercenariesHired + MS.get(f).siegeBuilt));
+        rows.push(statRow("Structures Built (All)", f => MS.get(f).buildingsCompleted + MS.get(f).fortificationsCompleted));
+    } else if (tab === "combat") {
+        rows.push(section("Kills & Losses"));
+        rows.push(statRow("Enemy Units Killed (Total)", f => MS.get(f).killsTotal));
+        rows.push(statRow("Soldiers Killed", f => MS.get(f).killsSoldiers, { indent: true }));
+        rows.push(statRow("Peasants Killed", f => MS.get(f).killsPeasants, { indent: true }));
+        rows.push(statRow("Siege Engines Destroyed", f => MS.get(f).killsSiege, { indent: true }));
+        rows.push(statRow("Enemy Kings Slain", f => MS.get(f).killsKings, { indent: true }));
+        rows.push(statRow("Own Units Lost (Total)", f => MS.getDerived(f).totalUnitsLost, { lowerBetter: true }));
+        rows.push(statRow("Lost in Combat", f => MS.get(f).unitsLostCombat, { indent: true, lowerBetter: true }));
+        rows.push(statRow("Lost to Starvation", f => MS.get(f).unitsLostStarvation, { indent: true, lowerBetter: true }));
+        rows.push(statRow("Lost to Homelessness", f => MS.get(f).unitsLostHomeless, { indent: true, lowerBetter: true }));
+
+        rows.push(section("Damage Dealt (Enemy Only)"));
+        rows.push(statRow("Total Enemy Damage Dealt", f => MS.getDerived(f).totalEnemyDmg));
+        rows.push(statRow("Damage to Units", f => MS.get(f).dmgUnits));
+        rows.push(statRow("Damage to Enemy Kings", f => MS.get(f).dmgKings, { indent: true }));
+        rows.push(statRow("Damage to All Structures", f => MS.get(f).dmgStructuresAll));
+        rows.push(statRow("Damage to Non-Wall Structures", f => MS.get(f).dmgNonWallStructures, { indent: true }));
+        rows.push(statRow("Damage to Walls & Fortifications", f => MS.get(f).dmgWalls, { indent: true }));
+        rows.push(statRow("Total Damage Taken", f => MS.get(f).dmgTakenUnits + MS.get(f).dmgTakenStructures, { lowerBetter: true }));
+        rows.push(statRow("Damage Taken by Units", f => MS.get(f).dmgTakenUnits, { indent: true, lowerBetter: true }));
+        rows.push(statRow("Damage Taken by Structures", f => MS.get(f).dmgTakenStructures, { indent: true, lowerBetter: true }));
+        rows.push(statRow("Friendly Fire Damage", f => MS.get(f).friendlyFireDmg, { lowerBetter: true }));
+
+        rows.push(section("Structures Destroyed & Lost"));
+        rows.push(statRow("Enemy Structures Destroyed (All)", f => MS.get(f).structuresDestroyedAll));
+        rows.push(statRow("Non-Wall Structures Destroyed", f => MS.get(f).structuresDestroyedNonWall, { indent: true }));
+        rows.push(statRow("Wall / Fort Segments Destroyed", f => MS.get(f).structuresDestroyedWalls, { indent: true }));
+        rows.push(statRow("Own Non-Wall Structures Lost", f => MS.get(f).structuresLostNonWall, { lowerBetter: true }));
+        rows.push(statRow("Own Wall / Fort Segments Lost", f => MS.get(f).structuresLostWalls, { lowerBetter: true }));
+    } else if (tab === "economy") {
+        rows.push(section("Gold Flow"));
+        rows.push(econRow("Gold Mined", f => MS.get(f).goldMined, { indent: true }));
+        rows.push(econRow("Gold from Luxury Consumption", f => MS.get(f).goldLuxury, { indent: true }));
+        rows.push(econRow("Gold Earned from Market Sales", f => MS.get(f).goldMarketEarned, { indent: true }));
+        rows.push(econRow("Total Gold Earned", f => MS.getDerived(f).totalGoldEarned));
+        rows.push(econRow("Gold Spent on Market Buys", f => MS.get(f).goldMarketSpent, { indent: true, noHighlight: true }));
+        rows.push(econRow("Gold Spent on Training", f => MS.get(f).goldSpentTraining, { indent: true, noHighlight: true }));
+        rows.push(econRow("Gold Spent on Construction", f => MS.get(f).goldSpentConstruction, { indent: true, noHighlight: true }));
+        rows.push(econRow("Gold Lost to Homelessness", f => MS.get(f).goldLostHomeless, { indent: true, lowerBetter: true }));
+        rows.push(econRow("Ending Gold Reserve", f => MS.getDerived(f).endingGold));
+
+        rows.push(section("Raw Resources Produced"));
+        for (let i = 0; i < MS.RAW_RESOURCE_KEYS.length; i++) {
+            const k = MS.RAW_RESOURCE_KEYS[i];
+            rows.push(econRow(MS.RAW_LABELS[k], f => MS.get(f).rawProduced[k] || 0, { indent: true }));
+        }
+
+        rows.push(section("Luxury Goods Produced (Consumed)"));
+        for (let i = 0; i < MS.LUXURY_KEYS.length; i++) {
+            const k = MS.LUXURY_KEYS[i];
+            rows.push({
+                label: MS.LUXURY_LABELS[k],
+                indent: true,
+                highlight: true,
+                lowerBetter: false,
+                values: factions.map(f => isEcon(f) ? (MS.get(f).luxuryProduced[k] || 0) : null),
+                display: factions.map(f => {
+                    if (!isEcon(f)) return "—";
+                    const prod = MS.get(f).luxuryProduced[k] || 0;
+                    const cons = MS.get(f).luxuryConsumed[k] || 0;
+                    return fmt(prod) + " (" + fmt(cons) + ")";
+                })
+            });
+        }
+
+        rows.push(section("Equipment Crafted"));
+        rows.push(econRow("Weapons Crafted (Total)", f => MS.get(f).totalWeaponsProduced));
+        for (let i = 0; i < MS.WEAPON_KEYS.length; i++) {
+            const w = MS.WEAPON_KEYS[i];
+            const anyMade = factions.some(f => isEcon(f) && (MS.get(f).weaponsProduced[w] || 0) > 0);
+            if (anyMade) {
+                rows.push(econRow(w, f => MS.get(f).weaponsProduced[w] || 0, { indent: true }));
+            }
+        }
+        rows.push(econRow("Armor Crafted (Total)", f => MS.get(f).totalArmorsProduced));
+        for (let i = 0; i < MS.ARMOR_KEYS.length; i++) {
+            const a = MS.ARMOR_KEYS[i];
+            const anyMade = factions.some(f => isEcon(f) && (MS.get(f).armorsProduced[a] || 0) > 0);
+            if (anyMade) {
+                rows.push(econRow(MS.ARMOR_LABELS[a], f => MS.get(f).armorsProduced[a] || 0, { indent: true }));
+            }
+        }
+    } else if (tab === "market") {
+        rows.push(section("Market Summary"));
+        rows.push(econRow("Total Items Bought", f => MS.get(f).totalItemsBought));
+        rows.push(econRow("Total Items Sold", f => MS.get(f).totalItemsSold));
+        rows.push(econRow("Gold Spent Buying", f => MS.get(f).goldMarketSpent, { noHighlight: true }));
+        rows.push(econRow("Gold Earned Selling", f => MS.get(f).goldMarketEarned));
+        rows.push(econRow("Net Trade Gold", f => MS.getDerived(f).netMarketGold, {
+            format: (v) => (v > 0 ? "+" : "") + fmt(v)
+        }));
+
+        rows.push(section("Per-Item Ledger (Bought / Sold)"));
+        const allItems = MS.RAW_RESOURCE_KEYS.concat(MS.LUXURY_KEYS, MS.WEAPON_KEYS, MS.ARMOR_KEYS);
+        let anyTrade = false;
+        for (let i = 0; i < allItems.length; i++) {
+            const item = allItems[i];
+            const hasActivity = factions.some(f => {
+                if (!isEcon(f)) return false;
+                const st = MS.get(f);
+                const b = st.marketBought[item];
+                const s = st.marketSold[item];
+                return Boolean((b && b.qty > 0) || (s && s.qty > 0));
+            });
+            if (!hasActivity) continue;
+            anyTrade = true;
+            rows.push({
+                label: MS.formatItemLabel(item),
+                indent: true,
+                highlight: false,
+                values: factions.map(f => isEcon(f) ? 1 : null),
+                display: factions.map(f => {
+                    if (!isEcon(f)) return "—";
+                    const st = MS.get(f);
+                    const b = st.marketBought[item] || { qty: 0, gold: 0 };
+                    const s = st.marketSold[item] || { qty: 0, gold: 0 };
+                    return fmt(b.qty) + " / " + fmt(s.qty) + " (" + fmt(b.gold) + "g / " + fmt(s.gold) + "g)";
+                })
+            });
+        }
+        if (!anyTrade) {
+            rows.push({ empty: "No market trades were made this match." });
+        }
+    } else if (tab === "kingdom") {
+        rows.push(section("Population"));
+        rows.push(statRow("Peak Population", f => MS.get(f).peakPopulation));
+        rows.push(statRow("Peak Housing Cap", f => MS.get(f).peakHousingCap, { indent: true }));
+        rows.push(statRow("Final Population", f => MS.get(f).finalPopulation, { indent: true }));
+        rows.push(statRow("Peasants Spawned", f => MS.get(f).peasantsSpawned));
+        rows.push(statRow("Starvation / Homeless Deaths", f => MS.get(f).unitsLostStarvation + MS.get(f).unitsLostHomeless, { lowerBetter: true }));
+
+        rows.push(section("Forces"));
+        rows.push(statRow("Peak Army Size (Soldiers + Siege)", f => MS.get(f).peakArmySize));
+        rows.push(statRow("Soldiers Trained", f => MS.get(f).soldiersTrained, { indent: true }));
+        rows.push(statRow("Mercenaries Hired", f => MS.get(f).mercenariesHired, { indent: true }));
+        rows.push(statRow("Siege Engines Built", f => MS.get(f).siegeBuilt, { indent: true }));
+        rows.push(statRow("Units Disbanded", f => MS.get(f).unitsDisbanded, { noHighlight: true }));
+
+        rows.push(section("Construction"));
+        rows.push(statRow("Non-Wall Buildings Completed", f => MS.get(f).buildingsCompleted));
+        rows.push(statRow("Fortification Segments Completed", f => MS.get(f).fortificationsCompleted));
+    }
+    return rows;
+}
+
+function renderEndGameStats(winner, activeTab) {
+    if (!window.MatchStats) return;
+    _bindEndGameUi();
+    const tab = activeTab || _currentStatsTab || "overview";
+    _currentStatsTab = tab;
+
+    const tabsEl = document.getElementById("game-over-tabs");
+    if (tabsEl) {
+        tabsEl.querySelectorAll(".go-tab-btn").forEach(b => {
+            b.classList.toggle("active", b.dataset.statsTab === tab);
+        });
+    }
+
+    const MS = window.MatchStats;
+    const is2v2 = Boolean(typeof window !== "undefined" && window.matchConfig && window.matchConfig.mode === "2v2");
+    const active = (typeof getActiveFactions === "function") ? getActiveFactions() : ["red", "blue"];
+    const factions = is2v2
+        ? active.slice().sort((a, b) => getFactionTeam(a) - getFactionTeam(b))
+        : active;
+
+    // Match meta bar
+    const metaEl = document.getElementById("game-over-meta");
+    if (metaEl) {
+        const dur = (typeof formatGameTime === "function")
+            ? formatGameTime(MS.getState().matchDuration || globalGameTime)
+            : "00:00";
+        const modeLabel = is2v2 ? "2v2 Match" : "1v1 Match";
+        const mapCode = (typeof formatMapCode === "function" && typeof GameRNG !== "undefined")
+            ? formatMapCode(currentMapMode, GameRNG.getSeed(), (typeof getCurrentCustomSpec === "function" ? getCurrentCustomSpec() : null), is2v2)
+            : (currentMapMode || "standard").toUpperCase();
+        metaEl.innerHTML =
+            `<span class="go-meta-pill">Duration: ${_escapeHtmlStats(dur)}</span>` +
+            `<span class="go-meta-pill">${_escapeHtmlStats(modeLabel)}</span>` +
+            `<span class="go-meta-pill">Map: ${_escapeHtmlStats(mapCode)}</span>`;
+    }
+
+    const bodyEl = document.getElementById("game-over-stats-body");
+    if (!bodyEl) return;
+
+    const colCount = 1 + factions.length;
+    let html = `<table class="go-table"><thead><tr><th class="go-stat-col">Metric</th>`;
+    for (let i = 0; i < factions.length; i++) {
+        const f = factions[i];
+        const fName = (typeof getFactionName === "function") ? getFactionName(f) : f;
+        const fCss = (typeof getFactionCssHex === "function") ? getFactionCssHex(f) : "#8b5a2b";
+        const role = MS.getPlayerRoleLabel(f);
+        const st = MS.get(f);
+        const isWin = (typeof winner === "number")
+            ? (getFactionTeam(f) === winner)
+            : (f === winner);
+        let statusText = "Defeated";
+        let statusCls = "go-status-loss";
+        if (isWin) {
+            statusText = "Winner";
+            statusCls = "go-status-win";
+        } else if (st.eliminatedAt !== null) {
+            const elimTime = (typeof formatGameTime === "function") ? formatGameTime(st.eliminatedAt) : "00:00";
+            statusText = "Eliminated " + elimTime;
+            statusCls = "go-status-elim";
+        }
+        const teamTag = is2v2 ? ` · T${getFactionTeam(f)}` : "";
+        html += `<th><div class="go-faction-header" style="border-top-color:${_escapeHtmlStats(fCss)};">`;
+        html += `<span class="go-faction-name"><span class="go-faction-swatch" style="background:${_escapeHtmlStats(fCss)};"></span>${_escapeHtmlStats(fName)}${_escapeHtmlStats(teamTag)}</span>`;
+        html += `<span class="go-faction-role">${_escapeHtmlStats(role)}</span>`;
+        html += `<span class="go-faction-status ${statusCls}">${_escapeHtmlStats(statusText)}</span>`;
+        html += `</div></th>`;
+    }
+    html += `</tr></thead><tbody>`;
+
+    const rows = _buildStatsRows(tab, factions);
+    for (let r = 0; r < rows.length; r++) {
+        const row = rows[r];
+        if (row.section) {
+            html += `<tr class="go-section-row"><td colspan="${colCount}">${_escapeHtmlStats(row.section)}</td></tr>`;
+            continue;
+        }
+        if (row.empty) {
+            html += `<tr><td class="go-empty-row" colspan="${colCount}">${_escapeHtmlStats(row.empty)}</td></tr>`;
+            continue;
+        }
+        let bestVal = null;
+        let numericCount = 0;
+        if (row.highlight) {
+            let distinct = false;
+            let firstNum = null;
+            for (let i = 0; i < row.values.length; i++) {
+                const v = row.values[i];
+                if (typeof v !== "number" || isNaN(v)) continue;
+                numericCount++;
+                if (firstNum === null) firstNum = v;
+                else if (v !== firstNum) distinct = true;
+                if (bestVal === null) bestVal = v;
+                else if (row.lowerBetter ? (v < bestVal) : (v > bestVal)) bestVal = v;
+            }
+            if (numericCount < 2 || !distinct || (!row.lowerBetter && bestVal === 0)) {
+                bestVal = null;
+            }
+        }
+
+        html += `<tr><td class="go-label-cell${row.indent ? " go-indent" : ""}">${_escapeHtmlStats(row.label)}</td>`;
+        for (let i = 0; i < factions.length; i++) {
+            const v = row.values[i];
+            const text = row.display ? row.display[i] : row.format(v);
+            const isLeader = bestVal !== null && typeof v === "number" && v === bestVal;
+            const isMuted = v === null || (text === "0" || text === "0.00" || text === "—");
+            const cls = isLeader ? " class=\"go-leader-cell\"" : (isMuted ? " class=\"go-muted\"" : "");
+            html += `<td${cls}>${_escapeHtmlStats(text)}</td>`;
+        }
+        html += `</tr>`;
+    }
+    html += `</tbody></table>`;
+    bodyEl.innerHTML = html;
+}
+
 function endGame(winner) {
     isGameOver = true;
     gameWinner = winner;
+    if (window.MatchStats) window.MatchStats.finalize(winner, globalGameTime);
     const specBanner = document.getElementById("spectate-banner");
     if (specBanner) specBanner.style.display = "none";
+    const showStatsBtn = document.getElementById("btn-show-match-stats");
+    if (showStatsBtn) showStatsBtn.style.display = "none";
     const screen = document.getElementById("game-over-screen");
     const title = document.getElementById("game-over-title");
     const message = document.getElementById("game-over-message");
@@ -1757,21 +2144,23 @@ function endGame(winner) {
             message.innerText = `Your team's Kings have fallen. Team ${winner} claims the crown.`;
             if (typeof playSfx === "function") playSfx("defeat");
         }
-        return;
-    }
-    const enemyName = localFaction === "blue" ? "Red" : "Blue";
-    const ownName = getFactionName(localFaction);
-    if (winner === localFaction) {
-        title.innerText = "VICTORY!";
-        title.style.color = "#2e7d32";
-        message.innerText = `The enemy ${enemyName} King has fallen! Your kingdom is victorious.`;
-        if (typeof playSfx === "function") playSfx("victory");
     } else {
-        title.innerText = "DEFEAT!";
-        title.style.color = "#d32f2f";
-        message.innerText = `Your ${ownName} King has been slain. The crown falls to the enemy.`;
-        if (typeof playSfx === "function") playSfx("defeat");
+        const enemyName = localFaction === "blue" ? "Red" : "Blue";
+        const ownName = getFactionName(localFaction);
+        if (winner === localFaction) {
+            title.innerText = "VICTORY!";
+            title.style.color = "#2e7d32";
+            message.innerText = `The enemy ${enemyName} King has fallen! Your kingdom is victorious.`;
+            if (typeof playSfx === "function") playSfx("victory");
+        } else {
+            title.innerText = "DEFEAT!";
+            title.style.color = "#d32f2f";
+            message.innerText = `Your ${ownName} King has been slain. The crown falls to the enemy.`;
+            if (typeof playSfx === "function") playSfx("defeat");
+        }
     }
+    _currentStatsTab = "overview";
+    renderEndGameStats(winner, "overview");
 }
 function restartGame() {
     if (window.PvpNetwork) {
@@ -1867,6 +2256,9 @@ function restartGame() {
     window.currentMarketTab = "resources";
     window.currentAutoTradeItem = null;
 
+    window.__pvpRoleLabels = null;
+    const showStatsBtn = document.getElementById("btn-show-match-stats");
+    if (showStatsBtn) showStatsBtn.style.display = "none";
     document.getElementById("game-over-screen").style.display = "none";
     document.getElementById("start-screen").style.display = "flex";
     updateUI();

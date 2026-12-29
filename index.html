@@ -350,6 +350,14 @@
                     </div>
                 </div>
 
+                <div id="pvp-host-ready-bar" class="pvp-ready-bar">
+                    <div id="pvp-host-ready-roster" class="pvp-ready-roster"></div>
+                    <div class="pvp-ready-controls">
+                        <button id="btn-pvp-host-ready" type="button" class="pvp-ready-btn">Mark Ready</button>
+                        <label class="pvp-override-label"><input id="pvp-override-ready" type="checkbox"> Override Ready Check (Launch Anyway)</label>
+                    </div>
+                </div>
+
                 <button id="btn-pvp-start-match" class="pvp-start-btn" disabled>Start PvP Match (Waiting for Player 2...)</button>
             </div>
 
@@ -363,6 +371,8 @@
                     </div>
                     <div id="pvp-guest-rules-summary" style="margin-top: 10px; font-size: 0.9em; color: #5d4037; font-weight: 600;">Host Rules: Standard (synced once connected)</div>
                     <div id="pvp-guest-slot-badge" style="margin-top: 6px; font-size: 0.9em; font-weight: 700; color: #3e2723;"></div>
+                    <div id="pvp-guest-ready-roster" class="pvp-ready-roster" style="margin-top: 10px; justify-content: center;"></div>
+                    <button id="btn-pvp-guest-ready" type="button" class="pvp-ready-btn" disabled style="margin-top: 10px; width: 100%; max-width: 260px;">Mark Ready</button>
                 </div>
             </div>
 
@@ -394,6 +404,15 @@
                     </div>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- PvP Match Start 3-2-1 Countdown Overlay -->
+    <div id="pvp-countdown-overlay" style="display: none;">
+        <div class="pvp-countdown-card">
+            <div id="pvp-countdown-subtitle">Get Ready!</div>
+            <div id="pvp-countdown-number">3</div>
+            <button id="btn-pvp-countdown-cancel" type="button" class="action-btn" style="display: none; margin-top: 14px; padding: 7px 16px; background: #6d4c41; color: white; cursor: pointer;">Cancel Countdown</button>
         </div>
     </div>
     
@@ -1268,12 +1287,30 @@
         </div>
     </div>
 
+    <!-- Floating button shown when inspecting the battlefield after match end -->
+    <button id="btn-show-match-stats" class="wood-btn-gold" style="display: none;">View Match Stats</button>
+
     <!-- Game Over Screen Overlay -->
     <div id="game-over-screen" style="display: none;">
         <div class="game-over-content parchment-theme">
-            <h1 id="game-over-title">Game Over</h1>
-            <p id="game-over-message">The King has fallen!</p>
-            <button id="btn-restart" class="wood-btn-gold">Play Again</button>
+            <div class="go-header">
+                <h1 id="game-over-title">Game Over</h1>
+                <p id="game-over-message">The King has fallen!</p>
+                <div id="game-over-meta" class="go-meta-bar"></div>
+            </div>
+            <div id="game-over-tabs" class="go-tabs">
+                <button type="button" class="go-tab-btn active" data-stats-tab="overview">Overview</button>
+                <button type="button" class="go-tab-btn" data-stats-tab="combat">Combat</button>
+                <button type="button" class="go-tab-btn" data-stats-tab="economy">Economy</button>
+                <button type="button" class="go-tab-btn" data-stats-tab="market">Market</button>
+                <button type="button" class="go-tab-btn" data-stats-tab="kingdom">Kingdom</button>
+            </div>
+            <div id="game-over-stats-body" class="go-stats-scroll"></div>
+            <div id="game-over-actions" class="go-actions">
+                <button id="btn-restart" class="wood-btn-gold">Play Again</button>
+                <button id="btn-inspect-battlefield" type="button" class="action-btn go-secondary-btn">Inspect Battlefield</button>
+                <button id="btn-copy-stats" type="button" class="action-btn go-secondary-btn">Copy Stats</button>
+            </div>
         </div>
     </div>
 
@@ -1284,6 +1321,7 @@
     <script src="sfx/manifest.js"></script>
     <script src="js/01b-sfx.js"></script>
     <script src="js/02-terrain-grid.js"></script>
+    <script src="js/02b-match-stats.js"></script>
     <script src="js/03-init-world.js"></script>
     <script src="js/04-entities-meshes.js"></script>
     <script src="js/05-camera-pathfinding.js"></script>

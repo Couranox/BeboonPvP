@@ -43,6 +43,11 @@
         order_move:        { volume: 0.22, cooldownMs: 140, maxVoices: 1, maxDist: 0,   pitchMin: 0.94, pitchMax: 1.06, spatial: false, ui: true },
         order_attack:      { volume: 0.48, cooldownMs: 80,  maxVoices: 2, maxDist: 0,   pitchMin: 0.95, pitchMax: 1.05, spatial: false, ui: true },
         coin:              { volume: 0.46, cooldownMs: 65,  maxVoices: 3, maxDist: 0,   pitchMin: 0.96, pitchMax: 1.08, spatial: false, ui: true },
+        ready_chime:       { volume: 0.44, cooldownMs: 80,  maxVoices: 2, maxDist: 0,   pitchMin: 1.0,  pitchMax: 1.0,  spatial: false, ui: true },
+        countdown_3:       { volume: 0.54, cooldownMs: 120, maxVoices: 2, maxDist: 0,   pitchMin: 1.0,  pitchMax: 1.0,  spatial: false, ui: true },
+        countdown_2:       { volume: 0.56, cooldownMs: 120, maxVoices: 2, maxDist: 0,   pitchMin: 1.0,  pitchMax: 1.0,  spatial: false, ui: true },
+        countdown_1:       { volume: 0.58, cooldownMs: 120, maxVoices: 2, maxDist: 0,   pitchMin: 1.0,  pitchMax: 1.0,  spatial: false, ui: true },
+        countdown_go:      { volume: 0.66, cooldownMs: 200, maxVoices: 2, maxDist: 0,   pitchMin: 1.0,  pitchMax: 1.0,  spatial: false, ui: true },
 
         // Alerts / Game Over (non-spatial)
         wave_horn:         { volume: 0.62, cooldownMs: 1500, maxVoices: 1, maxDist: 0,  pitchMin: 0.98, pitchMax: 1.02, spatial: false, ui: false },
@@ -301,6 +306,34 @@
             _playTone(ctx, out, { t, type: "sine", f0: 1320 * p, f1: 1320 * p, dur: 0.11, gain: 0.26, attack: 0.002 });
             _playTone(ctx, out, { t: t + 0.055, type: "sine", f0: 1760 * p, f1: 1760 * p, dur: 0.20, gain: 0.24, attack: 0.002 });
             return _playTone(ctx, out, { t: t + 0.055, type: "triangle", f0: 2640 * p, f1: 2620 * p, dur: 0.14, gain: 0.08, attack: 0.002 });
+        },
+        ready_chime(ctx, out) {
+            const t = ctx.currentTime;
+            _playTone(ctx, out, { t, type: "sine", f0: 523.25, f1: 523.25, dur: 0.18, gain: 0.28, attack: 0.008 });
+            _playTone(ctx, out, { t: t + 0.075, type: "sine", f0: 659.25, f1: 659.25, dur: 0.28, gain: 0.30, attack: 0.008 });
+            return _playTone(ctx, out, { t: t + 0.075, type: "triangle", f0: 1318.5, f1: 1318.5, dur: 0.18, gain: 0.08, attack: 0.006 });
+        },
+        countdown_3(ctx, out) {
+            const t = ctx.currentTime;
+            _playTone(ctx, out, { t, type: "triangle", f0: 1046.5, f1: 1046.5, dur: 0.20, gain: 0.10, attack: 0.006, filterType: "lowpass", filterFreq: 2600 });
+            return _playTone(ctx, out, { t, type: "sine", f0: 523.25, f1: 523.25, dur: 0.32, gain: 0.38, attack: 0.008 });
+        },
+        countdown_2(ctx, out) {
+            const t = ctx.currentTime;
+            _playTone(ctx, out, { t, type: "triangle", f0: 1174.66, f1: 1174.66, dur: 0.20, gain: 0.11, attack: 0.006, filterType: "lowpass", filterFreq: 2800 });
+            return _playTone(ctx, out, { t, type: "sine", f0: 587.33, f1: 587.33, dur: 0.32, gain: 0.40, attack: 0.008 });
+        },
+        countdown_1(ctx, out) {
+            const t = ctx.currentTime;
+            _playTone(ctx, out, { t, type: "triangle", f0: 1318.5, f1: 1318.5, dur: 0.24, gain: 0.12, attack: 0.006, filterType: "lowpass", filterFreq: 3000 });
+            return _playTone(ctx, out, { t, type: "sine", f0: 659.25, f1: 659.25, dur: 0.36, gain: 0.42, attack: 0.008 });
+        },
+        countdown_go(ctx, out) {
+            const t = ctx.currentTime;
+            _playTone(ctx, out, { t, type: "triangle", f0: 523.25, f1: 523.25, dur: 0.62, gain: 0.24, attack: 0.01, filterType: "lowpass", filterFreq: 2400 });
+            _playTone(ctx, out, { t, type: "triangle", f0: 659.25, f1: 659.25, dur: 0.64, gain: 0.24, attack: 0.012, filterType: "lowpass", filterFreq: 2600 });
+            _playTone(ctx, out, { t, type: "triangle", f0: 783.99, f1: 783.99, dur: 0.66, gain: 0.26, attack: 0.015, filterType: "lowpass", filterFreq: 2800 });
+            return _playTone(ctx, out, { t: t + 0.02, type: "sine", f0: 1046.5, f1: 1046.5, dur: 0.68, gain: 0.32, attack: 0.012 });
         },
         wave_horn(ctx, out, p) {
             const t = ctx.currentTime;

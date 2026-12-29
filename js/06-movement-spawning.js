@@ -35,6 +35,7 @@ function handleSpawning(deltaTime) {
                                     entity.spawnTimer = 0;
                                     const p = createEntity("peasant", entity.faction, spawnPt.x, spawnPt.z, false, entity);
                                     p.state = "wander";
+                                    if (window.MatchStats) window.MatchStats.recordPeasantSpawned(entity.faction);
                                     if (entity.faction === localFaction) showStatusLog("Emergency Peasant spawned for free at Keep!");
                                     updateUI();
                                 } else {
@@ -46,6 +47,7 @@ function handleSpawning(deltaTime) {
                                 let premiumToUse = Math.min(needed, fRes.premium_food || 0);
                                 if (premiumToUse > 0) {
                                     fRes.gold += premiumToUse * 1;
+                                    if (window.MatchStats) window.MatchStats.recordLuxuryConsumed(entity.faction, "premium_food", premiumToUse, premiumToUse * 1);
                                     spawnFloatingText("+" + (premiumToUse * 1) + " Gold", entity.x, entity.y + 4.0, entity.z, 0xffd700);
                                 }
                                 if (fRes.premium_food !== undefined) {
@@ -56,6 +58,7 @@ function handleSpawning(deltaTime) {
                                 entity.spawnTimer = 0;
                                 const p = createEntity("peasant", entity.faction, spawnPt.x, spawnPt.z, false, entity);
                                 p.state = "wander";
+                                if (window.MatchStats) window.MatchStats.recordPeasantSpawned(entity.faction);
                                 if (entity.faction === localFaction) showStatusLog("Peasant spawned at " + config.name + "!");
                                 updateUI();
                             }
@@ -64,6 +67,7 @@ function handleSpawning(deltaTime) {
                             entity.spawnTimer = 0;
                             const p = createEntity("peasant", entity.faction, spawnPt.x, spawnPt.z, false, entity);
                             p.state = "wander";
+                            if (window.MatchStats) window.MatchStats.recordPeasantSpawned(entity.faction);
                             updateUI();
                         }
                     } else {
@@ -527,7 +531,10 @@ function refundBlueprintResources(b) {
     if (config && isEconomyFaction(b.faction)) {
         const goldRefund = b.paidGoldCost !== undefined ? b.paidGoldCost : (config.goldCost || 0);
         const ironRefund = b.paidIronCost !== undefined ? b.paidIronCost : (config.ironCost || 0);
-        if (goldRefund) fRes.gold += goldRefund;
+        if (goldRefund) {
+            fRes.gold += goldRefund;
+            if (window.MatchStats) window.MatchStats.recordGoldRefunded(b.faction, "construction", goldRefund);
+        }
         if (ironRefund) fRes.iron += ironRefund;
     }
     entities.forEach(p => {
@@ -575,6 +582,7 @@ function completeBuilding(b) {
     needsRegionGridUpdate = true;
     consumeBlueprintResources(b);
     b.isPlanned = false;
+    if (window.MatchStats) window.MatchStats.recordBuildingCompleted(b);
     window.minimapBgDirty = true;
     invalidatePlannedWallsCache(b.faction);
     if (b.type === "tower" && b.childTiles) {

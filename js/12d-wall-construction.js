@@ -946,6 +946,7 @@
 
             consumeBlueprintResources(b);
             b.isPlanned = false;
+            if (window.MatchStats) window.MatchStats.recordBuildingCompleted(b);
             window.minimapBgDirty = true;
             invalidatePlannedWallsCache(b.faction);
 

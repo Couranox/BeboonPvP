@@ -557,7 +557,9 @@ function commitWallDraw(startPt, endPt, opts, faction) {
                     const gCost = e.paidGoldCost !== undefined ? e.paidGoldCost : (BUILDING_TYPES[e.type].goldCost || 0);
                     const iCost = e.paidIronCost !== undefined ? e.paidIronCost : (BUILDING_TYPES[e.type].ironCost || 0);
                     fRes[rType] += Math.floor(matCost * factor);
-                    fRes.gold += Math.floor(gCost * factor);
+                    const goldRefundAmt = Math.floor(gCost * factor);
+                    fRes.gold += goldRefundAmt;
+                    if (goldRefundAmt > 0 && window.MatchStats) window.MatchStats.recordGoldRefunded(ownerFac, "construction", goldRefundAmt);
                     if (iCost) {
                         fRes.iron += Math.floor(iCost * factor);
                     }
