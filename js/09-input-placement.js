@@ -2097,6 +2097,9 @@ function onKeyDown(e) {
             let stoppedCount = 0;
             selectedEntities.forEach(ent => {
                 if (ent.faction === localFaction && (ent.baseSpeed > 0 || ent.type === "peasant") && ent.state !== "dead") {
+                    if (ent.isWagon) {
+                        revertWagonToPeasant(ent, true);
+                    }
                     ent.state = (ent.type === "peasant") ? "wander" : "idle";
                     ent.path = null;
                     ent.targetPosition = null;

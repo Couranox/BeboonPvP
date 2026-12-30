@@ -188,7 +188,7 @@ function buildWagonMesh(hasCargo, faction, unit = null) {
     }
     return group;
 }
-function revertWagonToPeasant(unit) {
+function revertWagonToPeasant(unit, returnHorseToStable = false) {
     if (!unit || !unit.isWagon) return;
     if (unit.mesh) {
         if (unit.selectionRing) unit.mesh.remove(unit.selectionRing);
@@ -199,12 +199,35 @@ function revertWagonToPeasant(unit) {
     if (unit.selectionRing) unit.mesh.add(unit.selectionRing);
     unit.mesh.position.set(unit.x, unit.y, unit.z);
     scene.add(unit.mesh);
-    
-    if (unit.originLoadhouse && unit.originLoadhouse.state !== "dead") {
-        unit.originLoadhouse.wagonAway = false;
-        unit.originLoadhouse.firstLoadTime = 0;
-        if (unit.originLoadhouse.mesh) {
-            const wGroup = unit.originLoadhouse.mesh.getObjectByName("wagonGroup");
+
+    const lh = unit.originLoadhouse;
+    if (lh && lh.state !== "dead" && !lh.isDead) {
+        lh.wagonAway = false;
+        lh.firstLoadTime = 0;
+        if (returnHorseToStable) {
+            if (unit.wagon) {
+                lh.storage = lh.storage || {};
+                for (let k in unit.wagon) {
+                    if (unit.wagon[k] > 0) {
+                        lh.storage[k] = (lh.storage[k] || 0) + unit.wagon[k];
+                    }
+                }
+            }
+            if (lh.hasHorse) {
+                lh.hasHorse = false;
+                if (lh.mesh) {
+                    scene.remove(lh.mesh);
+                    disposeHierarchy(lh.mesh);
+                }
+                lh.mesh = buildEntityMesh(lh);
+                lh.mesh.position.set(lh.x, lh.y, lh.z);
+                lh.mesh.updateMatrixWorld(true);
+                scene.add(lh.mesh);
+                if (lh.isZzz && window.applyZzzTint) window.applyZzzTint(lh, true);
+                if (window.__currentHorseStats) delete window.__currentHorseStats[lh.faction];
+            }
+        } else if (lh.mesh) {
+            const wGroup = lh.mesh.getObjectByName("wagonGroup");
             if (wGroup) wGroup.visible = true;
         }
     }
@@ -212,8 +235,14 @@ function revertWagonToPeasant(unit) {
     unit.wagon = null;
     unit.originLoadhouse = null;
     unit.meshSwappedEmpty = false;
+    unit.deliveryPhase = 0;
+    unit.hasKeepGoods = false;
+    unit.hasBarracksGoods = false;
     if (unit.state === "wagon_delivering") {
         unit.state = "wander";
+    }
+    if (typeof selectedEntities !== "undefined" && selectedEntities.includes(unit)) {
+        window.selectionHudNeedsUpdate = true;
     }
     updateUI();
 }
@@ -280,12 +309,17 @@ function updateWallNeighborsAround(pts) {
     });
     wallsToUpdate.forEach(en => {
         if (en.mesh) {
+            if (en.selectionRing) en.mesh.remove(en.selectionRing);
             scene.remove(en.mesh);
             disposeHierarchy(en.mesh);
         }
         en.mesh = buildEntityMesh(en);
+        if (en.selectionRing) en.mesh.add(en.selectionRing);
         en.mesh.position.set(en.x, en.y, en.z);
         scene.add(en.mesh);
+        en._staticQueued = false;
+        if (typeof enqueuePendingStaticEntity === "function") enqueuePendingStaticEntity(en);
+        window.__raycastStructuresDirty = true;
     });
 }
 const sharedGeometries = {};
@@ -1339,12 +1373,12 @@ function buildEntityMesh(entity) {
         const toolGroup = new THREE.Group();
         toolGroup.name = "weaponGroup";
         toolGroup.position.set(0.42, 0.4, 0.2);
-        toolGroup.rotation.x = Math.PI / 4;
-        const blade = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.06, 1.3, 0.02), getSharedMaterial(0xcfd8dc, {metalness: 0.9, roughness: 0.1}));
+        toolGroup.rotation.x = 0;
+        const blade = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.02, 1.3, 0.06), getSharedMaterial(0xcfd8dc, {metalness: 0.9, roughness: 0.1}));
         blade.position.y = 0.65;
         const hilt = new THREE.Mesh(getSharedGeo('CylinderGeometry', 0.015, 0.015, 0.3, 8), getSharedMaterial(0x3e2723 ));
         hilt.position.y = -0.15;
-        const crossguard = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.35, 0.04, 0.04), getSharedMaterial(0xffd700, {metalness: 0.8}));
+        const crossguard = new THREE.Mesh(getSharedGeo('BoxGeometry', 0.04, 0.04, 0.35), getSharedMaterial(0xffd700, {metalness: 0.8}));
         crossguard.position.y = 0;
         toolGroup.add(blade);
         toolGroup.add(hilt);
@@ -1819,11 +1853,10 @@ function buildWeaponMesh(weaponType) {
             break;
         }
         case "Poleaxe": {
-            const headMat = new THREE.Matrix4().makeTranslation(0, 0, 1.45).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
             _mergedWeaponGeoCache[weaponType] = mergeStaticGeometries([
-                { geometry: getSharedGeo('CylinderGeometry', 0.028, 0.028, 2.1, 5), position: [0, 0, 0.45], rotation: [Math.PI / 2, 0, 0], color: 0x5d4037 },
-                { geometry: getSharedGeo('BoxGeometry', 0.2, 0.24, 0.05), matrix: headMat.clone().multiply(new THREE.Matrix4().makeTranslation(0.12, 0, 0)), color: 0xcfd8dc },
-                { geometry: getSharedGeo('BoxGeometry', 0.1, 0.12, 0.1), matrix: headMat.clone().multiply(new THREE.Matrix4().makeTranslation(-0.08, 0, 0)), color: 0xcfd8dc }
+                { geometry: getSharedGeo('CylinderGeometry', 0.028, 0.028, 2.1, 5), position: [0, 0.50, 0], color: 0x5d4037 },
+                { geometry: getSharedGeo('BoxGeometry', 0.05, 0.24, 0.2), position: [0, 1.48, 0.12], color: 0xcfd8dc },
+                { geometry: getSharedGeo('BoxGeometry', 0.1, 0.12, 0.1), position: [0, 1.48, -0.08], color: 0xcfd8dc }
             ]);
             wGroup.add(new THREE.Mesh(_mergedWeaponGeoCache[weaponType], getSharedVertexColorMaterial({ metalness: 0.4, roughness: 0.5 })));
             break;
@@ -1831,15 +1864,15 @@ function buildWeaponMesh(weaponType) {
         case "Axe": {
             _mergedWeaponGeoCache[weaponType] = mergeStaticGeometries([
                 { geometry: getSharedGeo('CylinderGeometry', 0.03, 0.03, 1.0, 5), position: [0, 0.2, 0], color: 0x5d4037 },
-                { geometry: getSharedGeo('BoxGeometry', 0.22, 0.2, 0.03), position: [0.12, 0.5, 0], color: 0xcfd8dc }
+                { geometry: getSharedGeo('BoxGeometry', 0.03, 0.2, 0.22), position: [0, 0.5, 0.12], color: 0xcfd8dc }
             ]);
             wGroup.add(new THREE.Mesh(_mergedWeaponGeoCache[weaponType], getSharedVertexColorMaterial({ metalness: 0.4, roughness: 0.5 })));
             break;
         }
         case "Sword": {
             _mergedWeaponGeoCache[weaponType] = mergeStaticGeometries([
-                { geometry: getSharedGeo('BoxGeometry', 0.06, 1.1, 0.015), position: [0, 0.55, 0], color: 0xcfd8dc },
-                { geometry: getSharedGeo('BoxGeometry', 0.24, 0.05, 0.04), position: [0, 0.05, 0], color: 0xcfd8dc },
+                { geometry: getSharedGeo('BoxGeometry', 0.015, 1.1, 0.06), position: [0, 0.55, 0], color: 0xcfd8dc },
+                { geometry: getSharedGeo('BoxGeometry', 0.04, 0.05, 0.24), position: [0, 0.05, 0], color: 0xcfd8dc },
                 { geometry: getSharedGeo('CylinderGeometry', 0.025, 0.025, 0.2, 5), position: [0, -0.08, 0], color: 0x5d4037 }
             ]);
             wGroup.add(new THREE.Mesh(_mergedWeaponGeoCache[weaponType], getSharedVertexColorMaterial({ metalness: 0.4, roughness: 0.5 })));

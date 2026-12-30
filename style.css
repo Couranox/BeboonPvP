@@ -308,6 +308,8 @@ body, html {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
     border-bottom: 2px solid #8d6e63;
     padding-bottom: 4px;
     margin-bottom: 8px;
@@ -317,6 +319,8 @@ body, html {
     border-bottom: none;
     margin-bottom: 0;
     padding-bottom: 0;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .hud-tabs {
@@ -547,9 +551,12 @@ body, html {
 
 /* Checkbox styling */
 .checkbox-container {
-    display: block;
+    display: inline-flex;
+    align-items: center;
     position: relative;
-    padding-left: 18px;
+    padding-left: 16px;
+    white-space: nowrap;
+    line-height: 1.2;
     cursor: pointer;
     font-size: 0.78rem;
     font-weight: 600;
@@ -566,7 +573,8 @@ body, html {
 
 .checkmark {
     position: absolute;
-    top: 1px;
+    top: 50%;
+    transform: translateY(-50%);
     left: 0;
     height: 12px;
     width: 12px;
@@ -958,6 +966,123 @@ body, html {
 }
 
 /* Barracks Compact Layout */
+#barracks-header-controls,
+#siegeshop-header-controls {
+    align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+#barracks-armor-controls {
+    align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.header-queue-pill {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid #c62828;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: rgba(198, 40, 40, 0.1);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.header-queue-pill > span {
+    color: #c62828;
+    font-weight: bold;
+    font-size: 12px;
+    line-height: 1.1;
+    white-space: nowrap;
+}
+
+#barracks-header-controls .wood-btn,
+#siegeshop-header-controls .wood-btn {
+    width: auto;
+    min-width: 0;
+    height: auto;
+    padding: 2px 6px;
+    font-size: 10px;
+    line-height: 1.15;
+    flex-direction: row;
+    gap: 0;
+    flex-shrink: 0;
+    box-shadow: 0 2px 3px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+#btn-cancel-military-queue,
+#btn-cancel-siege-queue {
+    background: #d32f2f;
+    color: #fff;
+    font-weight: bold;
+}
+
+#barracks-header-controls #btn-armor-lock {
+    padding: 2px 5px;
+    font-size: 12px;
+    line-height: 1;
+}
+
+#btn-armor-lock .ui-icon {
+    width: 13px;
+    height: 13px;
+    vertical-align: 0;
+}
+
+.barracks-equip-label {
+    color: #3e2723;
+    font-weight: 700;
+    font-size: 0.78rem;
+    margin-bottom: 0;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+#barracks-header-controls .checkbox-group {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    flex-wrap: nowrap;
+}
+
+.barracks-bulk-btns {
+    display: flex;
+    gap: 3px;
+    margin-left: 2px;
+    flex-shrink: 0;
+}
+
+@media (max-width: 1360px) {
+    #action-panel .action-header h3 {
+        font-size: 0.92rem;
+    }
+
+    #barracks-header-controls,
+    #barracks-armor-controls {
+        gap: 5px;
+    }
+
+    .barracks-equip-label {
+        font-size: 0.72rem;
+    }
+
+    #barracks-header-controls .checkbox-group {
+        gap: 5px;
+    }
+
+    #barracks-header-controls .checkbox-container {
+        font-size: 0.72rem;
+        padding-left: 15px;
+    }
+}
+
 .barracks-train-btn {
     position: relative;
     display: flex;

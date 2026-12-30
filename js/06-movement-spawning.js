@@ -87,7 +87,7 @@ function handlePeasantWander(entity, deltaTime) {
     if (entity.isWagon) {
         const wagonTotal = entity.wagon ? Object.values(entity.wagon).reduce((s, v) => s + v, 0) : 0;
         if (wagonTotal === 0) {
-            revertWagonToPeasant(entity);
+            revertWagonToPeasant(entity, true);
             return;
         }
         const keep = getFactionKeep(entity.faction);
@@ -116,7 +116,7 @@ function handlePeasantWander(entity, deltaTime) {
                 entity.path = null;
                 const remTotal = Object.values(entity.wagon).reduce((s, v) => s + v, 0);
                 if (remTotal === 0) {
-                    revertWagonToPeasant(entity);
+                    revertWagonToPeasant(entity, true);
                     return;
                 }
             } else {
@@ -147,7 +147,7 @@ function handlePeasantWander(entity, deltaTime) {
                     }
                     entity.targetPosition = null;
                     entity.path = null;
-                    revertWagonToPeasant(entity);
+                    revertWagonToPeasant(entity, true);
                     return;
                 } else {
                     if (!entity.targetPosition) {
@@ -156,7 +156,7 @@ function handlePeasantWander(entity, deltaTime) {
                     return;
                 }
             } else {
-                revertWagonToPeasant(entity);
+                revertWagonToPeasant(entity, true);
                 return;
             }
         }
@@ -1199,11 +1199,23 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                                         b.blocks.push({ hp: 100 });
                                     }
                                     b.height = b.blocks.length;
-                                    scene.remove(b.mesh);
-                                    disposeHierarchy(b.mesh);
+                                    if (b.mesh) {
+                                        if (b.selectionRing) b.mesh.remove(b.selectionRing);
+                                        scene.remove(b.mesh);
+                                        disposeHierarchy(b.mesh);
+                                    }
                                     b.mesh = buildEntityMesh(b);
+                                    if (b.selectionRing) b.mesh.add(b.selectionRing);
                                     b.mesh.position.set(b.x, b.y, b.z);
+                                    scene.add(b.mesh);
+                                    b._staticQueued = false;
+                                    if (typeof enqueuePendingStaticEntity === "function") enqueuePendingStaticEntity(b);
+                                    window.__raycastStructuresDirty = true;
                                     needsPathGridUpdate = true;
+                                    needsRegionGridUpdate = true;
+                                    if (!b.originalHeight || b.blocks.length >= b.originalHeight) {
+                                        if (typeof updateWallNeighborsAround === "function") updateWallNeighborsAround([{ x: b.x, z: b.z }]);
+                                    }
                                 }
                             }
 
@@ -1838,7 +1850,7 @@ function handleMovementAndCollisions(deltaTime, activeUnits, buildings) {
                 }
             }
         }
-        if (unit.mesh && (unit.type === "peasant" || unit.weapon === "Sword" || unit.weapon === "Mace" || unit.weapon === "Axe" || unit.weapon === "Doppelsoldner")) {
+        if (unit.mesh && (unit.type === "peasant" || unit.weapon === "Sword" || unit.weapon === "Mace" || unit.weapon === "Axe" || unit.weapon === "Poleaxe" || unit.weapon === "Doppelsoldner")) {
             const wStats = WEAPONS[unit.weapon] || { cd: 1.0 };
             const pivotObj = animRefs ? animRefs.weaponGroup : unit.mesh.children.find(c => c.name === "weaponGroup");
             if (pivotObj) {

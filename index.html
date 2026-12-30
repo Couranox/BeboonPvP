@@ -826,33 +826,33 @@
                 </div>
                 
                 <!-- Barracks Header Controls -->
-                <div id="barracks-header-controls" style="display: none; align-items: center; gap: 15px;">
-                    <div style="display: flex; align-items: center; gap: 5px; border: 1px solid #c62828; padding: 2px 5px; border-radius: 3px; background: rgba(198,40,40,0.1);">
-                        <span style="color: #c62828; font-weight: bold; font-size: 14px;">Que: (<span id="barracks-queue-count">0</span>)</span>
-                        <button id="btn-cancel-military-queue" class="wood-btn" style="padding: 2px 6px; font-size: 10px; background: #d32f2f; color: white; min-width: auto; height: auto;">CANCEL</button>
+                <div id="barracks-header-controls" style="display: none;">
+                    <div class="header-queue-pill">
+                        <span>Que: (<span id="barracks-queue-count">0</span>)</span>
+                        <button id="btn-cancel-military-queue" class="wood-btn">CANCEL</button>
                     </div>
-                    <div id="barracks-armor-controls" style="display: flex; align-items: center; gap: 15px;">
-<button id="btn-armor-lock" onclick="toggleArmorLock()" class="wood-btn" style="padding: 2px 6px; font-size: 14px; min-width: auto; height: auto;" title="Toggle Strict Armor Requirement"><span data-icon="lock_open"></span></button>
-                    <label style="color: #3e2723; font-weight: bold; margin-bottom: 0;">Equip Armor & Mount:</label>
-                    <div class="checkbox-group" style="display: flex; gap: 10px; align-items: center;">
-                        <label class="checkbox-container"><input type="checkbox" id="chk-cloth"> Cloth (<span id="stock-cloth">0</span>)<span class="checkmark"></span></label>
-                        <label class="checkbox-container"><input type="checkbox" id="chk-leather"> Leather (<span id="stock-leather">0</span>)<span class="checkmark"></span></label>
-                        <label class="checkbox-container"><input type="checkbox" id="chk-chain"> Chain (<span id="stock-chain">0</span>)<span class="checkmark"></span></label>
-                        <label class="checkbox-container"><input type="checkbox" id="chk-plate"> Plate (<span id="stock-plate">0</span>)<span class="checkmark"></span></label>
-                        <label class="checkbox-container"><input type="checkbox" id="chk-horse"> Horse (<span id="stock-horse">0</span>)<span class="checkmark"></span></label>
-                        <div style="display: flex; gap: 4px; margin-left: 4px;">
-                            <button id="btn-armor-all" onclick="setAllArmorCheckboxes(true)" class="wood-btn" style="padding: 2px 6px; font-size: 10px; font-weight: bold; min-width: auto; height: auto;" title="Check all armor and mount options">ALL</button>
-                            <button id="btn-armor-none" onclick="setAllArmorCheckboxes(false)" class="wood-btn" style="padding: 2px 6px; font-size: 10px; font-weight: bold; min-width: auto; height: auto;" title="Uncheck all armor and mount options">NONE</button>
+                    <div id="barracks-armor-controls" style="display: flex;">
+                        <button id="btn-armor-lock" onclick="toggleArmorLock()" class="wood-btn" title="Toggle Strict Armor Requirement"><span data-icon="lock_open"></span></button>
+                        <label class="barracks-equip-label">Equip Armor &amp; Mount:</label>
+                        <div class="checkbox-group">
+                            <label class="checkbox-container"><input type="checkbox" id="chk-cloth"> Cloth (<span id="stock-cloth">0</span>)<span class="checkmark"></span></label>
+                            <label class="checkbox-container"><input type="checkbox" id="chk-leather"> Leather (<span id="stock-leather">0</span>)<span class="checkmark"></span></label>
+                            <label class="checkbox-container"><input type="checkbox" id="chk-chain"> Chain (<span id="stock-chain">0</span>)<span class="checkmark"></span></label>
+                            <label class="checkbox-container"><input type="checkbox" id="chk-plate"> Plate (<span id="stock-plate">0</span>)<span class="checkmark"></span></label>
+                            <label class="checkbox-container"><input type="checkbox" id="chk-horse"> Horse (<span id="stock-horse">0</span>)<span class="checkmark"></span></label>
+                            <div class="barracks-bulk-btns">
+                                <button id="btn-armor-all" onclick="setAllArmorCheckboxes(true)" class="wood-btn" style="font-weight: bold;" title="Check all armor and mount options">ALL</button>
+                                <button id="btn-armor-none" onclick="setAllArmorCheckboxes(false)" class="wood-btn" style="font-weight: bold;" title="Uncheck all armor and mount options">NONE</button>
+                            </div>
                         </div>
                     </div>
-</div>
                 </div>
                 
                 <!-- Siege Shop Header Controls -->
-                <div id="siegeshop-header-controls" style="display: none; align-items: center; gap: 15px;">
-                    <div style="display: flex; align-items: center; gap: 5px; border: 1px solid #c62828; padding: 2px 5px; border-radius: 3px; background: rgba(198,40,40,0.1);">
-                        <span style="color: #c62828; font-weight: bold; font-size: 14px;">Que: (<span id="siege-queue-count">0</span>)</span>
-                        <button id="btn-cancel-siege-queue" class="wood-btn" style="padding: 2px 6px; font-size: 10px; background: #d32f2f; color: white; min-width: auto; height: auto;">CANCEL</button>
+                <div id="siegeshop-header-controls" style="display: none;">
+                    <div class="header-queue-pill">
+                        <span>Que: (<span id="siege-queue-count">0</span>)</span>
+                        <button id="btn-cancel-siege-queue" class="wood-btn">CANCEL</button>
                     </div>
                 </div>                
                 <!-- Market Header Controls -->

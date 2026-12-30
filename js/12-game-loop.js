@@ -1149,11 +1149,18 @@ function dealDamage(attacker, victim, amount) {
         if (expectedBlocks < victim.blocks.length && expectedBlocks > 0) {
             victim.blocks.length = expectedBlocks;
             victim.height = expectedBlocks;
-            scene.remove(victim.mesh);
-            disposeHierarchy(victim.mesh);
+            if (victim.mesh) {
+                if (victim.selectionRing) victim.mesh.remove(victim.selectionRing);
+                scene.remove(victim.mesh);
+                disposeHierarchy(victim.mesh);
+            }
             victim.mesh = buildEntityMesh(victim);
+            if (victim.selectionRing) victim.mesh.add(victim.selectionRing);
             victim.mesh.position.set(victim.x, victim.y, victim.z);
             scene.add(victim.mesh);
+            victim._staticQueued = false;
+            if (typeof enqueuePendingStaticEntity === "function") enqueuePendingStaticEntity(victim);
+            window.__raycastStructuresDirty = true;
         }
     }
     if (victim.health <= 0) {

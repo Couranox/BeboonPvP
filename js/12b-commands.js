@@ -120,6 +120,9 @@ const PvpCommands = (function() {
         for (let i = 0; i < ids.length; i++) {
             const ent = findEnt(ids[i]);
             if (ent && ent.faction === ownerFac && (ent.baseSpeed > 0 || ent.type === "peasant")) {
+                if (ent.isWagon) {
+                    revertWagonToPeasant(ent, true);
+                }
                 ent.state = (ent.type === "peasant") ? "wander" : "idle";
                 ent.path = null;
                 ent.targetPosition = null;

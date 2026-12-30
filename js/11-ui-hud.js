@@ -456,6 +456,9 @@ window.applyZzzTint = function(b, isZzz) {
 };
 function releaseWorkerFromBuilding(p, b) {
     if (!p || p.state === "dead") return;
+    if (p.isWagon) {
+        revertWagonToPeasant(p, true);
+    }
     p.workerBuilding = null;
     p.targetPosition = null;
     p.path = null;

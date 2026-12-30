@@ -435,6 +435,115 @@ function processConstructionQueue(activePeasants, keeps, filterFn = null) {
         }
     });
 }
+function isFactionAtMaxHousing(faction) {
+    const gsc = (window.__gameStateCache && window.__gameStateCache._tick === simTick) ? window.__gameStateCache : null;
+    const keepEnt = (gsc && gsc.keeps) ? gsc.keeps[faction] : getFactionKeep(faction);
+    const completedHouses = (gsc && gsc.houses && gsc.houses[faction])
+        ? gsc.houses[faction]
+        : entities.filter(e => e.type === "house" && e.faction === faction && !e.isPlanned && e.state !== "dead");
+    const housingCap = ((keepEnt && keepEnt.state !== "dead" && !keepEnt.isPlanned) ? BUILDING_TYPES.keep.peasantCap : 0) +
+        (completedHouses.length * BUILDING_TYPES.house.peasantCap);
+    if (housingCap <= 0) return false;
+    let currentPop = 0;
+    for (let i = 0; i < entities.length; i++) {
+        const e = entities[i];
+        if (e.faction !== faction || e.state === "dead" || e.isDead) continue;
+        if (e.homeBuilding) currentPop++;
+        if (e.homeBuildings) currentPop += e.homeBuildings.length;
+    }
+    return currentPop >= housingCap;
+}
+
+function tryReassignToPlannedHouseAtKeep(worker, keep, activePeasants) {
+    if (!worker || !keep || keep.state === "dead" || keep.isPlanned) return false;
+    const faction = worker.faction;
+    if (!isEconomyFaction(faction)) return false;
+    if (!isFactionAtMaxHousing(faction)) return false;
+
+    for (let i = 0; i < activePeasants.length; i++) {
+        const p = activePeasants[i];
+        if (p === worker || p.faction !== faction || p.isDead || p.state === "dead") continue;
+        if (p.state === "wander" || p.state === "going_home" || p.state === "idle" || p.state === "repairing") {
+            return false;
+        }
+    }
+
+    const gsc = (window.__gameStateCache && window.__gameStateCache._tick === simTick) ? window.__gameStateCache : null;
+    const plannedSrc = gsc ? gsc.plannedBuildings : entities;
+    const plannedHouses = [];
+    for (let i = 0; i < plannedSrc.length; i++) {
+        const e = plannedSrc[i];
+        if (e.faction === faction && e.type === "house" && e.isPlanned && e.state !== "dead" && !e.isUnreachable && !e.isZzz) {
+            plannedHouses.push(e);
+        }
+    }
+    if (plannedHouses.length === 0) return false;
+
+    plannedHouses.sort((a, b) => ((a.commandIndex || 0) - (b.commandIndex || 0)) || (a.id - b.id));
+    const fRes = getFactionResources(faction);
+
+    let chosenHouse = null;
+    let chosenResType = "wood";
+    let chosenUnassigned = 0;
+    for (let i = 0; i < plannedHouses.length; i++) {
+        const h = plannedHouses[i];
+        let carried = 0;
+        let hasAssignedBuilder = false;
+        for (let j = 0; j < activePeasants.length; j++) {
+            const p = activePeasants[j];
+            if (p.faction !== faction || p.isDead || p.state === "dead") continue;
+            if ((p.state === "constructing_fetching" || p.state === "constructing_delivering") && p.workerBuilding === h) {
+                carried += (p.payloadAmount || 0) + (p.intendedFetchAmount || 0);
+                hasAssignedBuilder = true;
+            }
+        }
+        const rType = h.material || "wood";
+        if (h.resourcesNeededTotal > 0) {
+            const unassignedCost = h.resourcesNeededTotal - (h.resourcesDelivered || 0) - carried;
+            if (unassignedCost > 0 && (fRes[rType] || 0) > 0) {
+                chosenHouse = h;
+                chosenResType = rType;
+                chosenUnassigned = unassignedCost;
+                break;
+            }
+        } else if (h.constructionProgress < 1.0 && !hasAssignedBuilder) {
+            chosenHouse = h;
+            chosenResType = rType;
+            chosenUnassigned = 0;
+            break;
+        }
+    }
+    if (!chosenHouse) return false;
+
+    let take = 0;
+    if (chosenHouse.resourcesNeededTotal > 0) {
+        take = Math.min(20, chosenUnassigned, fRes[chosenResType] || 0);
+        if (take <= 0) return false;
+        fRes[chosenResType] -= take;
+    }
+
+    if (worker.isWagon) {
+        revertWagonToPeasant(worker, true);
+    }
+    worker.workerBuilding = chosenHouse;
+    worker.targetBuilding = null;
+    worker.targetTree = null;
+    worker.workTimer = 0;
+    worker.cooldownTimer = 0;
+    worker.craftedItem = null;
+    worker.carriedItem = null;
+    worker.payloadAmount = take;
+    worker.payloadResource = chosenResType;
+    worker.intendedFetchAmount = 0;
+    worker.state = "constructing_delivering";
+    worker.targetPosition = new THREE.Vector3(chosenHouse.x, getTerrainHeight(chosenHouse.x, chosenHouse.z), chosenHouse.z);
+    worker.path = null;
+    worker.pathCooldown = 0;
+    setEntitySimHidden(worker, false);
+    updateUI();
+    return true;
+}
+
 function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
     const gsc = (window.__gameStateCache && window.__gameStateCache._tick === simTick) ? window.__gameStateCache : null;
     const keeps = gsc
@@ -452,9 +561,11 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
     activePeasants.forEach(p => {
         if (p.isWagon) {
             const wagonTotal = sumObjectValues(p.wagon);
+            const loadhouseInvalid = !p.workerBuilding || p.workerBuilding.state === "dead" || p.workerBuilding.isZzz ||
+                (p.originLoadhouse && (p.originLoadhouse.state === "dead" || p.originLoadhouse.isZzz));
             if (p.state === "wander" || p.state === "idle") {
-                if (wagonTotal === 0) {
-                    revertWagonToPeasant(p);
+                if (wagonTotal === 0 || loadhouseInvalid) {
+                    revertWagonToPeasant(p, true);
                 } else {
                     let hasKeepGoods = false;
                     for (let key in p.wagon) {
@@ -471,7 +582,7 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                         const barracks = findNearestBarracks(p.x, p.z, p.faction);
                         const dest = barracks || keeps.find(k => k.faction === p.faction);
                         if (dest) p.targetPosition = new THREE.Vector3(dest.x, getTerrainHeight(dest.x, dest.z), dest.z);
-                        else revertWagonToPeasant(p);
+                        else revertWagonToPeasant(p, true);
                     }
                 }
             } else if (p.state === "wagon_delivering") {
@@ -497,9 +608,10 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                             const dest = barracks || keep;
                             if (dest) p.targetPosition = new THREE.Vector3(dest.x, getTerrainHeight(dest.x, dest.z), dest.z);
                         } else {
-                            if (!p.workerBuilding || (p.originLoadhouse && p.originLoadhouse.state === "dead")) {
-                                revertWagonToPeasant(p);
-                            } else {
+                            if (loadhouseInvalid) {
+                                revertWagonToPeasant(p, true);
+                                tryReassignToPlannedHouseAtKeep(p, keep, activePeasants);
+                            } else if (!tryReassignToPlannedHouseAtKeep(p, keep, activePeasants)) {
                                 p.deliveryPhase = 2;
                                 p.targetPosition = new THREE.Vector3(p.workerBuilding.x, getTerrainHeight(p.workerBuilding.x, p.workerBuilding.z), p.workerBuilding.z);
                             }
@@ -518,16 +630,16 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                                 }
                             }
                         }
-                        if (!p.workerBuilding || (p.originLoadhouse && p.originLoadhouse.state === "dead")) {
-                            revertWagonToPeasant(p);
+                        if (loadhouseInvalid) {
+                            revertWagonToPeasant(p, true);
                         } else {
                             p.deliveryPhase = 2;
                             p.targetPosition = new THREE.Vector3(p.workerBuilding.x, getTerrainHeight(p.workerBuilding.x, p.workerBuilding.z), p.workerBuilding.z);
                         }
                     }
                 } else if (p.deliveryPhase === 2) {
-                    if (!p.workerBuilding || (p.originLoadhouse && p.originLoadhouse.state === "dead")) {
-                        revertWagonToPeasant(p);
+                    if (loadhouseInvalid) {
+                        revertWagonToPeasant(p, true);
                     } else {
                         p.targetPosition = new THREE.Vector3(p.workerBuilding.x, getTerrainHeight(p.workerBuilding.x, p.workerBuilding.z), p.workerBuilding.z);
                         if (!p.meshSwappedEmpty) {
@@ -543,11 +655,13 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                         }
                         const dist = Math.hypot(p.workerBuilding.x - p.x, p.workerBuilding.z - p.z);
                         if (dist <= (p.workerBuilding.radius || 3.0) + 2.0) {
-                            revertWagonToPeasant(p);
+                            revertWagonToPeasant(p, false);
                             p.state = "loadhouse_worker";
                         }
                     }
                 }
+            } else {
+                revertWagonToPeasant(p, true);
             }
         } else if ((p.state === "wander" || p.state === "idle") && (p.payloadAmount > 0 || p.craftedItem || p.disbandGoods)) {
             p.state = "returning_payload";
@@ -794,6 +908,10 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                         }
                         farmer.payloadAmount = 0;
                         farmer.payloadResource = null;
+                        if (drop.type === "keep" && tryReassignToPlannedHouseAtKeep(farmer, drop, activePeasants)) {
+                            updateUI();
+                            return;
+                        }
                         farmer.state = "farmer_walking_to_farm";
                         farmer.targetBuilding = null;
                         farmer.targetPosition = new THREE.Vector3(b.x, getTerrainHeight(b.x, b.z), b.z);
@@ -924,6 +1042,10 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                         }
                         woodcutter.payloadAmount = 0;
                         woodcutter.payloadResource = null;
+                        if (drop.type === "keep" && tryReassignToPlannedHouseAtKeep(woodcutter, drop, activePeasants)) {
+                            updateUI();
+                            return;
+                        }
                         if (b.logsCount && b.logsCount > 0) {
                             woodcutter.state = "woodcutter_walking_to_hut";
                             woodcutter.targetPosition = new THREE.Vector3(b.x, getTerrainHeight(b.x, b.z), b.z);
@@ -1031,6 +1153,10 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                         }
                         trans.payloadAmount = 0;
                         trans.payloadResource = null;
+                        if (drop.type === "keep" && tryReassignToPlannedHouseAtKeep(trans, drop, activePeasants)) {
+                            updateUI();
+                            return;
+                        }
                         trans.state = "miner_returning";
                         trans.targetBuilding = null;
                         trans.targetPosition = new THREE.Vector3(b.x, getTerrainHeight(b.x, b.z), b.z);
@@ -1289,6 +1415,10 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                         worker.craftedItem = null;
                         worker.payloadAmount = 0;
                         worker.payloadResource = null;
+                        if (drop.type === "keep" && tryReassignToPlannedHouseAtKeep(worker, drop, activePeasants)) {
+                            updateUI();
+                            return;
+                        }
                         worker.state = "shop_worker";
                         worker.targetBuilding = null;
                         worker.targetPosition = new THREE.Vector3(b.x, getTerrainHeight(b.x, b.z), b.z);
@@ -1510,6 +1640,11 @@ function updateEconomyWorkers(deltaTime, activeUnits, buildings) {
                                 if (barracks && worker.hasBarracksGoods) {
                                     worker.targetPosition = new THREE.Vector3(barracks.x, getTerrainHeight(barracks.x, barracks.z), barracks.z);
                                 } else {
+                                    if (tryReassignToPlannedHouseAtKeep(worker, keep, activePeasants)) {
+                                        b.firstLoadTime = 0;
+                                        updateUI();
+                                        return;
+                                    }
                                     worker.deliveryPhase = 2;
                                     worker.targetPosition = new THREE.Vector3(b.x, getTerrainHeight(b.x, b.z), b.z);
                                 }
@@ -2266,14 +2401,8 @@ function applyCommandToUnit(unit, cmd) {
         unit.trainingConfig = null;
         if (unit.faction === localFaction) updateSiegeShopQueueUI();
     }
-    if (unit.isWagon) {
-        if (unit.workerBuilding && !unit.originLoadhouse) {
-            unit.originLoadhouse = unit.workerBuilding;
-        }
-        if (unit.originLoadhouse && unit.originLoadhouse.wagon && !unit.wagon) {
-            unit.wagon = { ...unit.originLoadhouse.wagon };
-            for (let k in unit.originLoadhouse.wagon) unit.originLoadhouse.wagon[k] = 0;
-        }
+    if (unit.isWagon && cmd.state !== "wagon_delivering") {
+        revertWagonToPeasant(unit, true);
     }
     unit.timeNearTarget = 0;
     unit.savedFightMoveDest = null;
